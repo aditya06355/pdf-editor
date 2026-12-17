@@ -1,0 +1,89 @@
+import { useMemo, useState } from 'react';
+import { CATEGORIES, TOOLS, ToolCategory, ToolDef } from './tools';
+import { ToolWorkspace } from './ToolWorkspace';
+
+export default function App() {
+  const [category, setCategory] = useState<ToolCategory | 'All'>('All');
+  const [active, setActive] = useState<ToolDef | null>(null);
+
+  const visible = useMemo(
+    () => (category === 'All' ? TOOLS : TOOLS.filter((t) => t.category === category)),
+    [category]
+  );
+
+  if (active) {
+    return (
+      <div className="app">
+        <Topbar />
+        <main className="main">
+          <ToolWorkspace tool={active} onBack={() => setActive(null)} />
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app">
+      <Topbar />
+      <main className="main">
+        <section className="hero">
+          <h1>Every PDF tool, offline</h1>
+          <p>
+            Merge, split, compress, convert, protect, and watermark on your Windows PC — files never
+            leave this machine.
+          </p>
+        </section>
+
+        <nav className="category-nav" aria-label="Tool categories">
+          <button
+            type="button"
+            className={category === 'All' ? 'active' : ''}
+            onClick={() => setCategory('All')}
+          >
+            All
+          </button>
+          {CATEGORIES.map((c) => (
+            <button
+              key={c}
+              type="button"
+              className={category === c ? 'active' : ''}
+              onClick={() => setCategory(c)}
+            >
+              {c}
+            </button>
+          ))}
+        </nav>
+
+        <div className="tool-grid">
+          {visible.map((tool, i) => (
+            <button
+              key={tool.id}
+              type="button"
+              className="tool-tile"
+              style={{ ['--tile-accent' as string]: tool.accent, animationDelay: `${i * 0.03}s` }}
+              onClick={() => setActive(tool)}
+            >
+              <h3>{tool.name}</h3>
+              <p>{tool.description}</p>
+              <span className={`badge ${tool.status}`}>
+                {tool.status === 'ready' ? 'Ready' : 'Coming soon'}
+              </span>
+            </button>
+          ))}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function Topbar() {
+  return (
+    <header className="topbar">
+      <div className="brand">
+        <div className="brand-name">PDF Editor</div>
+        <div className="brand-tag">for Aditya Maheshwari</div>
+      </div>
+      <div className="offline-pill">100% offline</div>
+    </header>
+  );
+}

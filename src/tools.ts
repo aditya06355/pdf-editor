@@ -1,0 +1,144 @@
+export type ToolStatus = 'ready' | 'stub';
+export type ToolCategory = 'Organize' | 'Convert' | 'Secure' | 'Edit';
+
+export interface ToolDef {
+  id: string;
+  name: string;
+  description: string;
+  category: ToolCategory;
+  status: ToolStatus;
+  accent: string;
+}
+
+export const TOOLS: ToolDef[] = [
+  {
+    id: 'merge',
+    name: 'Merge PDF',
+    description: 'Combine multiple PDFs into one file',
+    category: 'Organize',
+    status: 'ready',
+    accent: '#3d8b6e',
+  },
+  {
+    id: 'split',
+    name: 'Split PDF',
+    description: 'Split into single pages or custom ranges',
+    category: 'Organize',
+    status: 'ready',
+    accent: '#2f6f5a',
+  },
+  {
+    id: 'compress',
+    name: 'Compress PDF',
+    description: 'Reduce file size (metadata + object streams)',
+    category: 'Organize',
+    status: 'ready',
+    accent: '#4a9d7c',
+  },
+  {
+    id: 'rotate',
+    name: 'Rotate PDF',
+    description: 'Rotate pages by 90°, 180°, or 270°',
+    category: 'Organize',
+    status: 'ready',
+    accent: '#3a7a62',
+  },
+  {
+    id: 'organize',
+    name: 'Organize pages',
+    description: 'Reorder or delete pages',
+    category: 'Organize',
+    status: 'ready',
+    accent: '#356f58',
+  },
+  {
+    id: 'pdf-to-images',
+    name: 'PDF to JPG/PNG',
+    description: 'Export each page as an image',
+    category: 'Convert',
+    status: 'ready',
+    accent: '#c4783a',
+  },
+  {
+    id: 'images-to-pdf',
+    name: 'JPG/PNG to PDF',
+    description: 'Build a PDF from images',
+    category: 'Convert',
+    status: 'ready',
+    accent: '#b86b2e',
+  },
+  {
+    id: 'pdf-to-office',
+    name: 'PDF to Word/Excel/PPT',
+    description: 'Office export — coming in a follow-up',
+    category: 'Convert',
+    status: 'stub',
+    accent: '#a85f28',
+  },
+  {
+    id: 'office-to-pdf',
+    name: 'Word/Excel/PPT to PDF',
+    description: 'Office import — coming in a follow-up',
+    category: 'Convert',
+    status: 'stub',
+    accent: '#9a5522',
+  },
+  {
+    id: 'protect',
+    name: 'Protect PDF',
+    description: 'Add a password to open the file',
+    category: 'Secure',
+    status: 'ready',
+    accent: '#8b4a5a',
+  },
+  {
+    id: 'unlock',
+    name: 'Unlock PDF',
+    description: 'Remove password with the known key',
+    category: 'Secure',
+    status: 'ready',
+    accent: '#7a4050',
+  },
+  {
+    id: 'watermark',
+    name: 'Watermark',
+    description: 'Stamp text across every page',
+    category: 'Secure',
+    status: 'ready',
+    accent: '#6e3a48',
+  },
+  {
+    id: 'page-numbers',
+    name: 'Page numbers',
+    description: 'Add numbered footers or headers',
+    category: 'Secure',
+    status: 'ready',
+    accent: '#5f3340',
+  },
+  {
+    id: 'annotate',
+    name: 'Annotate / Sign',
+    description: 'Draw, text, and signature tools — planned',
+    category: 'Edit',
+    status: 'stub',
+    accent: '#4a6b8b',
+  },
+  {
+    id: 'crop',
+    name: 'Crop PDF',
+    description: 'Trim page margins — planned',
+    category: 'Edit',
+    status: 'stub',
+    accent: '#3f5f7a',
+  },
+  {
+    id: 'redact',
+    name: 'Redact',
+    description: 'Permanent blackout of sensitive text — planned',
+    category: 'Edit',
+    status: 'stub',
+    accent: '#35526c',
+  },
+];
+
+export const CATEGORIES: ToolCategory[] = ['Organize', 'Convert', 'Secure', 'Edit'];

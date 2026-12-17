@@ -1,0 +1,114 @@
+/**
+ * Headless smoke test for PDF tools (no Electron window).
+ */
+const fs = require('fs');
+const path = require('path');
+const { PDFDocument, rgb } = require('@cantoo/pdf-lib');
+const fontkit = require('@pdf-lib/fontkit');
+
+async function createSamplePdf(filePath, pages, label) {
+  const doc = await PDFDocument.create();
+  doc.registerFontkit(fontkit);
+  // Embed a system TTF so PDF→image smoke renders text (Type1 standard fonts are flaky in node canvas)
+  const arialPath = 'C:\\Windows\\Fonts\\arial.ttf';
+  const fontBytes = fs.readFileSync(arialPath);
+  const font = await doc.embedFont(fontBytes);
+  for (let i = 0; i < pages; i++) {
+    const page = doc.addPage([612, 792]);
+    page.drawRectangle({
+      x: 48,
+      y: 640,
+      width: 516,
+      height: 100,
+      color: rgb(0.22, 0.45, 0.36),
+    });
+    page.drawText(`${label} - page ${i + 1}`, {
+      x: 72,
+      y: 700,
+      size: 22,
+      font,
+      color: rgb(1, 1, 1),
+    });
+    page.drawText('PDF Editor smoke sample', {
+      x: 72,
+      y: 660,
+      size: 14,
+      font,
+      color: rgb(0.85, 0.95, 0.9),
+    });
+  }
+  fs.writeFileSync(filePath, await doc.save());
+}
+
+async function main() {
+  const tools = require('../dist-electron/pdf-tools.js');
+  const outDir = path.join(__dirname, '..', 'smoke-output');
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.mkdirSync(outDir, { recursive: true });
+
+  const a = path.join(outDir, 'a.pdf');
+  const b = path.join(outDir, 'b.pdf');
+  await createSamplePdf(a, 2, 'Document A');
+  await createSamplePdf(b, 3, 'Document B');
+
+  const merged = path.join(outDir, 'merged.pdf');
+  const mergeResult = await tools.mergePdfs([a, b], merged);
+  console.log('merge:', mergeResult);
+
+  const splitDir = path.join(outDir, 'split');
+  const splitResult = await tools.splitPdf(merged, 'each', splitDir);
+  console.log('split:', splitResult.files.length, 'files');
+
+  const rotated = path.join(outDir, 'rotated.pdf');
+  await tools.rotatePdf(merged, rotated, 90, 'all');
+  console.log('rotate: ok');
+
+  const organized = path.join(outDir, 'organized.pdf');
+  await tools.organizePages(merged, organized, [5, 4, 3, 2, 1], []);
+  console.log('organize: ok');
+
+  const compressed = path.join(outDir, 'compressed.pdf');
+  const c = await tools.compressPdf(merged, compressed, 60);
+  console.log('compress:', c.beforeBytes, '->', c.afterBytes);
+
+  const watermarked = path.join(outDir, 'watermarked.pdf');
+  await tools.watermarkPdf(merged, watermarked, 'SMOKE TEST', { opacity: 0.3 });
+  console.log('watermark: ok');
+
+  const numbered = path.join(outDir, 'numbered.pdf');
+  await tools.addPageNumbers(merged, numbered, { format: '{n}/{total}' });
+  console.log('page numbers: ok');
+
+  const protectedPdf = path.join(outDir, 'protected.pdf');
+  await tools.protectPdf(merged, protectedPdf, 'secret123');
+  console.log('protect: ok');
+
+  const unlocked = path.join(outDir, 'unlocked.pdf');
+  await tools.unlockPdf(protectedPdf, unlocked, 'secret123');
+  console.log('unlock: ok');
+
+  // Tiny 1x1 PNG
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64'
+  );
+  const imgPath = path.join(outDir, 'dot.png');
+  fs.writeFileSync(imgPath, png);
+  const fromImages = path.join(outDir, 'from-images.pdf');
+  await tools.imagesToPdf([imgPath], fromImages);
+  console.log('imagesToPdf: ok');
+
+  const imgOut = path.join(outDir, 'images');
+  const imgResult = await tools.pdfToImages(merged, imgOut, 'png', 1.5);
+  console.log('pdfToImages:', imgResult.files.length, 'files');
+
+  const info = await tools.getPdfInfo(merged);
+  console.log('info:', info);
+
+  console.log('\nSMOKE OK — artifacts in', outDir);
+}
+
+main().catch((err) => {
+  console.error('SMOKE FAILED', err);
+  process.exit(1);
+});
