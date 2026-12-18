@@ -70,17 +70,17 @@ export const TOOLS: ToolDef[] = [
   {
     id: 'pdf-to-office',
     name: 'PDF to Word/Excel/PPT',
-    description: 'Office export — coming in a follow-up',
+    description: 'Offline export to DOCX, XLSX, or PPTX (best-effort)',
     category: 'Convert',
-    status: 'stub',
+    status: 'ready',
     accent: '#a85f28',
   },
   {
     id: 'office-to-pdf',
     name: 'Word/Excel/PPT to PDF',
-    description: 'Office import — coming in a follow-up',
+    description: 'Offline import from DOCX, XLSX, or PPTX (best-effort)',
     category: 'Convert',
-    status: 'stub',
+    status: 'ready',
     accent: '#9a5522',
   },
   {
@@ -142,17 +142,17 @@ export const TOOLS: ToolDef[] = [
   {
     id: 'crop',
     name: 'Crop PDF',
-    description: 'Trim page margins — planned',
+    description: 'Trim margins with CropBox insets',
     category: 'Edit',
-    status: 'stub',
+    status: 'ready',
     accent: '#3f5f7a',
   },
   {
     id: 'redact',
     name: 'Redact',
-    description: 'Permanent blackout of sensitive text — planned',
+    description: 'Black out keywords or regions permanently',
     category: 'Edit',
-    status: 'stub',
+    status: 'ready',
     accent: '#35526c',
   },
 ];

@@ -13,19 +13,24 @@ const OUT = path.join(ROOT, 'matrix-output');
 const RESULTS = path.join(OUT, 'results.json');
 
 const tools = require('../dist-electron/pdf-tools.js');
+const office = require('../dist-electron/office-tools.js');
 
 function ensure(dir) {
   fs.mkdirSync(dir, { recursive: true });
 }
 
 function bytesOf(p) {
-  return fs.statSync(p).size;
+  return fs.existsSync(p) ? fs.statSync(p).size : 0;
 }
 
 function fmt(n) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function memMB() {
+  return Math.round((process.memoryUsage().heapUsed / (1024 * 1024)) * 10) / 10;
 }
 
 async function embedArial(doc, bold = false) {
@@ -137,15 +142,33 @@ function record(tool, fixture, ok, detail, meta = {}) {
     at: new Date().toISOString(),
   });
   const mark = ok ? 'PASS' : 'FAIL';
-  console.log(`[${mark}] ${tool} :: ${fixture} — ${detail}`);
+  const timing = meta.ms != null ? ` ${meta.ms}ms` : '';
+  const heap = meta.heapDeltaMB != null ? ` Δheap ${meta.heapDeltaMB}MB` : '';
+  console.log(`[${mark}] ${tool} :: ${fixture} — ${detail}${timing}${heap}`);
 }
 
 async function run(name, fixture, fn) {
+  const heapBefore = memMB();
+  const t0 = Date.now();
   try {
     const detail = await fn();
-    record(name, fixture, true, detail || 'ok');
+    const ms = Date.now() - t0;
+    const heapAfter = memMB();
+    record(name, fixture, true, detail || 'ok', {
+      ms,
+      heapBeforeMB: heapBefore,
+      heapAfterMB: heapAfter,
+      heapDeltaMB: Math.round((heapAfter - heapBefore) * 10) / 10,
+    });
   } catch (err) {
-    record(name, fixture, false, err && err.stack ? err.stack.split('\n').slice(0, 4).join(' | ') : String(err));
+    const ms = Date.now() - t0;
+    record(
+      name,
+      fixture,
+      false,
+      err && err.stack ? err.stack.split('\n').slice(0, 4).join(' | ') : String(err),
+      { ms, heapBeforeMB: heapBefore, heapAfterMB: memMB() }
+    );
   }
 }
 
@@ -189,6 +212,24 @@ async function buildFixtures() {
   await makeMixedPdf(mixed, 8, smallJpg);
   await makeImageHeavyPdf(singleImg, 1, smallJpg);
 
+  // Tiny + scan-like multi-MB
+  const tiny = path.join(FIX, 'tiny-blank.pdf');
+  {
+    const doc = await PDFDocument.create();
+    doc.addPage([200, 200]);
+    fs.writeFileSync(tiny, await doc.save());
+  }
+  const scanJpg = path.join(FIX, 'images', 'scan-page.jpg');
+  makeJpeg(scanJpg, 2400, 3200, '#e8e4dc'); // ~phone-scan dimensions
+  const scanHeavy = path.join(FIX, 'scan-heavy-8page.pdf');
+  await makeImageHeavyPdf(scanHeavy, 8, scanJpg);
+
+  // Truncated / malformed
+  const truncated = path.join(FIX, 'truncated.pdf');
+  fs.writeFileSync(truncated, fs.readFileSync(small1).subarray(0, 200));
+  const garbage = path.join(FIX, 'garbage.pdf');
+  fs.writeFileSync(garbage, Buffer.from('%PDF-1.4\nnot a real pdf stream<<<<'));
+
   // Password-protected from small3
   const protectedPdf = path.join(FIX, 'protected-small3.pdf');
   await tools.protectPdf(small3, protectedPdf, 'matrix-secret');
@@ -201,6 +242,11 @@ async function buildFixtures() {
     imgHeavy,
     mixed,
     singleImg,
+    tiny,
+    scanHeavy,
+    scanJpg,
+    truncated,
+    garbage,
     protectedPdf,
     smallJpg,
     largeJpg,
@@ -232,7 +278,9 @@ async function main() {
 
   // Re-require after compile
   delete require.cache[require.resolve('../dist-electron/pdf-tools.js')];
+  delete require.cache[require.resolve('../dist-electron/office-tools.js')];
   Object.assign(tools, require('../dist-electron/pdf-tools.js'));
+  Object.assign(office, require('../dist-electron/office-tools.js'));
 
   const F = await buildFixtures();
   const o = (name) => path.join(OUT, name);
@@ -547,19 +595,140 @@ async function main() {
     return `${r.files.length} pages`;
   });
 
+  // --- Crop / Redact / Office ---
+  await run('crop', 'small3 margin 48', async () => {
+    const before = bytesOf(F.small3);
+    const r = await tools.cropPdf(F.small3, o('cropped-small3.pdf'), { margin: 48 });
+    const after = bytesOf(r.outPath);
+    return `pages=${r.pageCount} ${fmt(before)}→${fmt(after)} (${(((after - before) / before) * 100).toFixed(1)}%)`;
+  });
+  await run('crop', 'scanHeavy margin 24', async () => {
+    const r = await tools.cropPdf(F.scanHeavy, o('cropped-scan.pdf'), { margin: 24 });
+    return `pages=${r.pageCount} ${fmt(bytesOf(r.outPath))}`;
+  });
+  await run('redact', 'keywords Offline,PDF', async () => {
+    const r = await tools.redactPdf(F.small1, o('redacted-small1.pdf'), { keywords: ['Offline', 'PDF'] });
+    return `hits=${r.hits}`;
+  });
+  await run('redact', 'box on mixed', async () => {
+    const r = await tools.redactPdf(F.mixed, o('redacted-box.pdf'), {
+      boxes: [{ x: 40, y: 700, width: 200, height: 40 }],
+      pages: 'all',
+    });
+    return `hits=${r.hits}`;
+  });
+  await run('pdfToOffice', 'docx small1', async () => {
+    const r = await office.pdfToOffice(F.small1, o('export.docx'), 'docx');
+    return `${r.detail} ${fmt(bytesOf(r.outPath))}`;
+  });
+  await run('pdfToOffice', 'xlsx medium10', async () => {
+    const r = await office.pdfToOffice(F.medium10, o('export.xlsx'), 'xlsx');
+    return `${r.detail} ${fmt(bytesOf(r.outPath))}`;
+  });
+  await run('pdfToOffice', 'pptx small3', async () => {
+    const r = await office.pdfToOffice(F.small3, o('export.pptx'), 'pptx');
+    return `${r.detail} ${fmt(bytesOf(r.outPath))}`;
+  });
+  await run('officeToPdf', 'docx roundtrip', async () => {
+    const r = await office.officeToPdf(o('export.docx'), o('from-docx.pdf'));
+    return `pages=${r.pageCount} ${r.detail}`;
+  });
+  await run('officeToPdf', 'xlsx roundtrip', async () => {
+    const r = await office.officeToPdf(o('export.xlsx'), o('from-xlsx.pdf'));
+    return `pages=${r.pageCount}`;
+  });
+
+  // --- Metrics-oriented / edge ---
+  await run('metrics', 'tiny blank getInfo', async () => {
+    const info = await tools.getPdfInfo(F.tiny);
+    return `pages=${info.pageCount} ${fmt(bytesOf(F.tiny))}`;
+  });
+  await run('metrics', 'scanHeavy size+pages', async () => {
+    const info = await tools.getPdfInfo(F.scanHeavy);
+    return `pages=${info.pageCount} ${fmt(bytesOf(F.scanHeavy))}`;
+  });
+  await run('metrics', 'merge scan+text latency', async () => {
+    const before = bytesOf(F.scanHeavy) + bytesOf(F.small3);
+    const r = await tools.mergePdfs([F.scanHeavy, F.small3], o('merged-scan-text.pdf'));
+    const after = bytesOf(r.outPath);
+    return `pages=${r.pageCount} in=${fmt(before)} out=${fmt(after)}`;
+  });
+  await run('metrics', 'pdfToImages scanHeavy scale1', async () => {
+    const r = await tools.pdfToImages(F.scanHeavy, o('img-scan'), 'jpg', 1.0);
+    const total = r.files.reduce((s, f) => s + bytesOf(f), 0);
+    return `${r.files.length} jpgs total ${fmt(total)}`;
+  });
+  await run('edge', 'truncated pdf merge (expect fail)', async () => {
+    try {
+      await tools.mergePdfs([F.truncated], o('trunc-out.pdf'));
+      throw new Error('should fail on truncated');
+    } catch (e) {
+      if (String(e).includes('should fail')) throw e;
+      return `blocked: ${String(e.message || e).slice(0, 120)}`;
+    }
+  });
+  await run('edge', 'garbage pdf info', async () => {
+    const info = await tools.getPdfInfo(F.garbage);
+    // May report 0 pages / encrypted guess — either is acceptable signal of hard file
+    return JSON.stringify(info);
+  });
+  await run('edge', 'truncated getInfo', async () => {
+    const info = await tools.getPdfInfo(F.truncated);
+    if (info.pageCount !== 0) throw new Error('expected 0 pages for truncated probe');
+    return JSON.stringify(info);
+  });
+  await run('edge', 'concurrent merges x4', async () => {
+    const jobs = [1, 2, 3, 4].map((n) =>
+      tools.mergePdfs([F.small1, F.tiny], o(`conc-merge-${n}.pdf`))
+    );
+    const results = await Promise.all(jobs);
+    return results.map((r) => r.pageCount).join(',');
+  });
+
   const passed = cases.filter((c) => c.ok).length;
   const failed = cases.filter((c) => !c.ok).length;
+  const timed = cases.filter((c) => typeof c.ms === 'number');
   const summary = {
     total: cases.length,
     passed,
     failed,
+    metrics: {
+      totalMs: timed.reduce((s, c) => s + c.ms, 0),
+      p50Ms: percentile(
+        timed.map((c) => c.ms).sort((a, b) => a - b),
+        0.5
+      ),
+      p95Ms: percentile(
+        timed.map((c) => c.ms).sort((a, b) => a - b),
+        0.95
+      ),
+      maxMs: Math.max(0, ...timed.map((c) => c.ms)),
+      maxHeapDeltaMB: Math.max(0, ...timed.map((c) => c.heapDeltaMB || 0)),
+      peakHeapMB: Math.max(0, ...timed.map((c) => c.heapAfterMB || 0)),
+    },
+    sources: [
+      'https://github.com/jddelia/filemorf-lab — correctness before timing; median latency',
+      'https://ondelva.com/blog/2026/10/browser-pdf-tools-pdf-lib-pdfjs-traps — heap vs pages/output size',
+      'https://github.com/zakiego/pdf-bench — pages/s, hard files (encrypted/truncated), peak memory',
+      'https://www.writeouts.com/blog/i-love-pdf — iLovePDF compress/merge processing times & size reduction',
+      'https://pixvibe.ai/blog/best-free-pdf-compressor — SSIM/size reduction methodology for compressors',
+    ],
     fixtures: JSON.parse(fs.readFileSync(path.join(FIX, 'catalog.json'), 'utf8')),
     cases,
   };
   fs.writeFileSync(RESULTS, JSON.stringify(summary, null, 2));
   console.log(`\n=== SUMMARY ${passed}/${cases.length} passed, ${failed} failed ===`);
+  console.log(
+    `Metrics: total ${summary.metrics.totalMs}ms | p50 ${summary.metrics.p50Ms}ms | p95 ${summary.metrics.p95Ms}ms | max ${summary.metrics.maxMs}ms | peak heap ${summary.metrics.peakHeapMB}MB`
+  );
   console.log('Results:', RESULTS);
   if (failed) process.exitCode = 1;
+}
+
+function percentile(sorted, p) {
+  if (!sorted.length) return 0;
+  const idx = Math.min(sorted.length - 1, Math.floor(p * (sorted.length - 1)));
+  return sorted[idx];
 }
 
 main().catch((e) => {

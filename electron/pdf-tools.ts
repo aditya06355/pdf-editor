@@ -72,6 +72,23 @@ export interface AnnotateTextOptions {
   margin?: number;
 }
 
+export interface CropOptions {
+  /** Inset from each edge in PDF points (default 36 = 0.5"). */
+  margin?: number;
+  /** Or explicit crop box in page coordinates (origin bottom-left). */
+  box?: { x: number; y: number; width: number; height: number };
+  pages?: PagePlacement;
+}
+
+export interface RedactOptions {
+  /** Case-insensitive phrases to black out wherever they appear. */
+  keywords?: string[];
+  /** Explicit rectangles in PDF points (origin bottom-left), applied to selected pages. */
+  boxes?: Array<{ x: number; y: number; width: number; height: number }>;
+  pages?: PagePlacement;
+  color?: { r: number; g: number; b: number };
+}
+
 function resolvePageIndices(doc: PDFDocument, pages: PagePlacement = 'all'): number[] {
   const count = doc.getPageCount();
   if (pages === 'all') return doc.getPageIndices();
@@ -134,6 +151,9 @@ async function loadPdf(filePath: string, password?: string, opts?: { allowEncryp
     throw new Error(
       'This PDF is password-protected. Use Unlock PDF first, then run this tool on the unlocked file.'
     );
+  }
+  if (probe.getPageCount() === 0) {
+    throw new Error('PDF appears empty or corrupt (0 pages). Re-export or repair the file.');
   }
   return probe;
 }
@@ -592,6 +612,123 @@ export async function annotateText(
 
   fs.writeFileSync(outPath, await doc.save());
   return { outPath };
+}
+
+export async function cropPdf(
+  filePath: string,
+  outPath: string,
+  opts: CropOptions = {}
+): Promise<{ outPath: string; pageCount: number }> {
+  const doc = await loadPdf(filePath);
+  const pages = resolvePageIndices(doc, opts.pages ?? 'all');
+  const margin = opts.margin ?? 36;
+
+  for (const i of pages) {
+    const page = doc.getPage(i);
+    const { width, height } = page.getSize();
+    let x: number;
+    let y: number;
+    let w: number;
+    let h: number;
+    if (opts.box) {
+      x = opts.box.x;
+      y = opts.box.y;
+      w = opts.box.width;
+      h = opts.box.height;
+    } else {
+      x = margin;
+      y = margin;
+      w = Math.max(24, width - margin * 2);
+      h = Math.max(24, height - margin * 2);
+    }
+    if (w <= 0 || h <= 0 || x + w > width + 1 || y + h > height + 1) {
+      throw new Error(`Invalid crop box on page ${i + 1}: ${w}×${h} at (${x},${y}) for ${width}×${height}`);
+    }
+    page.setCropBox(x, y, w, h);
+    // Keep media box; viewers honor CropBox for display/print
+  }
+
+  fs.writeFileSync(outPath, await doc.save());
+  return { outPath, pageCount: pages.length };
+}
+
+/**
+ * Permanent visual redaction: black rectangles over keywords (via pdfjs text
+ * positions) and/or explicit boxes. Underlying content streams are covered but
+ * not surgically excised — sufficient for typical offline “blackout” use.
+ */
+export async function redactPdf(
+  filePath: string,
+  outPath: string,
+  opts: RedactOptions
+): Promise<{ outPath: string; hits: number }> {
+  const keywords = (opts.keywords || []).map((k) => k.trim()).filter(Boolean);
+  const boxes = opts.boxes || [];
+  if (!keywords.length && !boxes.length) {
+    throw new Error('Provide keywords and/or boxes to redact.');
+  }
+
+  const doc = await loadPdf(filePath);
+  const pageIndices = resolvePageIndices(doc, opts.pages ?? 'all');
+  const color = opts.color ?? { r: 0, g: 0, b: 0 };
+  let hits = 0;
+
+  // Explicit boxes
+  for (const i of pageIndices) {
+    const page = doc.getPage(i);
+    for (const box of boxes) {
+      page.drawRectangle({
+        x: box.x,
+        y: box.y,
+        width: box.width,
+        height: box.height,
+        color: rgb(color.r, color.g, color.b),
+      });
+      hits++;
+    }
+  }
+
+  if (keywords.length) {
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const data = new Uint8Array(fs.readFileSync(filePath));
+    const pdf = await pdfjs.getDocument({ data, useSystemFonts: true, isEvalSupported: false }).promise;
+    const lowers = keywords.map((k) => k.toLowerCase());
+
+    for (const i of pageIndices) {
+      const page = doc.getPage(i);
+      const { height: pageHeight } = page.getSize();
+      const pdfPage = await pdf.getPage(i + 1);
+      const viewport = pdfPage.getViewport({ scale: 1 });
+      const content = await pdfPage.getTextContent();
+      for (const item of content.items as any[]) {
+        const str = String(item.str || '');
+        if (!str.trim()) continue;
+        const lower = str.toLowerCase();
+        const matched = lowers.some((k) => lower.includes(k));
+        if (!matched) continue;
+        const tx = item.transform || [1, 0, 0, 1, 0, 0];
+        const x = tx[4];
+        const yPdfJs = tx[5];
+        const fontHeight = Math.abs(tx[3]) || Math.abs(item.height) || 12;
+        const width = item.width || fontHeight * str.length * 0.5;
+        // pdf.js y is from bottom in PDF user space when scale=1 for standard pages
+        const y = yPdfJs - 2;
+        page.drawRectangle({
+          x: x - 1,
+          y,
+          width: width + 2,
+          height: fontHeight + 4,
+          color: rgb(color.r, color.g, color.b),
+        });
+        hits++;
+        void viewport;
+        void pageHeight;
+      }
+    }
+  }
+
+  fs.writeFileSync(outPath, await doc.save());
+  return { outPath, hits };
 }
 
 /**

@@ -140,6 +140,20 @@ async function main() {
   });
   console.log('annotate: ok');
 
+  const cropped = path.join(outDir, 'cropped.pdf');
+  await tools.cropPdf(merged, cropped, { margin: 36 });
+  console.log('crop: ok');
+
+  const redacted = path.join(outDir, 'redacted.pdf');
+  await tools.redactPdf(merged, redacted, { keywords: ['Document', 'smoke'] });
+  console.log('redact: ok');
+
+  const office = require('../dist-electron/office-tools.js');
+  await office.pdfToOffice(a, path.join(outDir, 'smoke.docx'), 'docx');
+  console.log('pdf→docx: ok');
+  await office.officeToPdf(path.join(outDir, 'smoke.docx'), path.join(outDir, 'from-docx.pdf'));
+  console.log('docx→pdf: ok');
+
   // Visual proof: rasterize stamped + signed pages
   const proofDir = path.join(outDir, 'proof');
   await tools.pdfToImages(stamped, proofDir, 'png', 1.25);

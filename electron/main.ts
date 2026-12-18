@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as pdfTools from './pdf-tools';
+import * as officeTools from './office-tools';
 
 const isDev = process.env.ELECTRON_DEV === '1';
 
@@ -118,4 +119,28 @@ ipcMain.handle('pdf:stamp', async (_e, filePath: string, outPath: string, opts: 
 ipcMain.handle('pdf:annotateText', async (_e, filePath: string, outPath: string, opts: pdfTools.AnnotateTextOptions) =>
   pdfTools.annotateText(filePath, outPath, opts)
 );
+ipcMain.handle('pdf:crop', async (_e, filePath: string, outPath: string, opts: pdfTools.CropOptions) =>
+  pdfTools.cropPdf(filePath, outPath, opts)
+);
+ipcMain.handle('pdf:redact', async (_e, filePath: string, outPath: string, opts: pdfTools.RedactOptions) =>
+  pdfTools.redactPdf(filePath, outPath, opts)
+);
+ipcMain.handle('pdf:pdfToOffice', async (_e, filePath: string, outPath: string, format: officeTools.OfficeFormat) =>
+  officeTools.pdfToOffice(filePath, outPath, format)
+);
+ipcMain.handle('pdf:officeToPdf', async (_e, filePath: string, outPath: string) =>
+  officeTools.officeToPdf(filePath, outPath)
+);
+ipcMain.handle('dialog:openOffice', async () => {
+  const result = await dialog.showOpenDialog({
+    properties: ['openFile'],
+    filters: [
+      { name: 'Office', extensions: ['docx', 'xlsx', 'pptx'] },
+      { name: 'Word', extensions: ['docx'] },
+      { name: 'Excel', extensions: ['xlsx'] },
+      { name: 'PowerPoint', extensions: ['pptx'] },
+    ],
+  });
+  return result.canceled ? [] : result.filePaths;
+});
 ipcMain.handle('pdf:getInfo', async (_e, filePath: string) => pdfTools.getPdfInfo(filePath));

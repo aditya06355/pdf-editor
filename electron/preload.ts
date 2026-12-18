@@ -45,6 +45,15 @@ const api = {
     ipcRenderer.invoke('pdf:stamp', filePath, outPath, opts),
   annotateText: (filePath: string, outPath: string, opts: Record<string, unknown>) =>
     ipcRenderer.invoke('pdf:annotateText', filePath, outPath, opts),
+  crop: (filePath: string, outPath: string, opts: Record<string, unknown>) =>
+    ipcRenderer.invoke('pdf:crop', filePath, outPath, opts),
+  redact: (filePath: string, outPath: string, opts: Record<string, unknown>) =>
+    ipcRenderer.invoke('pdf:redact', filePath, outPath, opts),
+  pdfToOffice: (filePath: string, outPath: string, format: 'docx' | 'xlsx' | 'pptx') =>
+    ipcRenderer.invoke('pdf:pdfToOffice', filePath, outPath, format),
+  officeToPdf: (filePath: string, outPath: string) =>
+    ipcRenderer.invoke('pdf:officeToPdf', filePath, outPath),
+  openOffice: () => ipcRenderer.invoke('dialog:openOffice'),
 };
 
 contextBridge.exposeInMainWorld('pdfEditor', api);

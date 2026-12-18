@@ -8,10 +8,9 @@ Offline Windows desktop PDF editor with iLovePDF-style tools. Built with **Elect
 |----------|------|--------|
 | Organize | Merge, Split, Compress, Rotate, Organize pages | Ready |
 | Convert | PDF → JPG/PNG, JPG/PNG → PDF | Ready |
-| Convert | PDF ↔ Word/Excel/PPT | Stub (follow-up) |
+| Convert | PDF ↔ Word/Excel/PPT | Ready (best-effort offline; see limits) |
 | Secure | Protect, Unlock, Watermark, Page numbers | Ready |
-| Edit | Sign PDF, Stamp PDF, Text note | Ready |
-| Edit | Crop, Redact | Stub (follow-up) |
+| Edit | Sign, Stamp, Text note, Crop, Redact | Ready |
 
 ## Requirements
 
