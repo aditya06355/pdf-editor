@@ -102,6 +102,49 @@ async function main() {
   const imgResult = await tools.pdfToImages(merged, imgOut, 'png', 1.5);
   console.log('pdfToImages:', imgResult.files.length, 'files');
 
+  const signedText = path.join(outDir, 'signed-text.pdf');
+  await tools.signPdf(merged, signedText, {
+    text: 'Aditya Maheshwari',
+    pages: 'last',
+    position: 'bottom-right',
+  });
+  console.log('sign (text): ok');
+
+  const sigPng = 'C:\\Aditya\\signature Aditya.png';
+  if (fs.existsSync(sigPng)) {
+    const signedImg = path.join(outDir, 'signed-image.pdf');
+    await tools.signPdf(merged, signedImg, {
+      imagePath: sigPng,
+      pages: 'last',
+      position: 'bottom-right',
+      maxWidth: 160,
+    });
+    console.log('sign (image): ok');
+  } else {
+    console.log('sign (image): skipped (no signature PNG)');
+  }
+
+  const stamped = path.join(outDir, 'stamped.pdf');
+  await tools.stampPdf(merged, stamped, {
+    style: 'approved',
+    pages: 'all',
+    position: 'top-right',
+  });
+  console.log('stamp: ok');
+
+  const annotated = path.join(outDir, 'annotated.pdf');
+  await tools.annotateText(merged, annotated, {
+    text: 'Reviewed offline',
+    pages: 'all',
+    position: 'top-left',
+  });
+  console.log('annotate: ok');
+
+  // Visual proof: rasterize stamped + signed pages
+  const proofDir = path.join(outDir, 'proof');
+  await tools.pdfToImages(stamped, proofDir, 'png', 1.25);
+  console.log('proof images:', fs.readdirSync(proofDir).length);
+
   const info = await tools.getPdfInfo(merged);
   console.log('info:', info);
 

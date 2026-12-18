@@ -12,7 +12,7 @@ function createWindow() {
     minWidth: 960,
     minHeight: 640,
     title: 'PDF Editor',
-    backgroundColor: '#0f1c17',
+    backgroundColor: '#f7faf8',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -108,5 +108,14 @@ ipcMain.handle('pdf:watermark', async (_e, filePath: string, outPath: string, te
 );
 ipcMain.handle('pdf:pageNumbers', async (_e, filePath: string, outPath: string, opts: pdfTools.PageNumberOptions) =>
   pdfTools.addPageNumbers(filePath, outPath, opts)
+);
+ipcMain.handle('pdf:sign', async (_e, filePath: string, outPath: string, opts: pdfTools.SignOptions) =>
+  pdfTools.signPdf(filePath, outPath, opts)
+);
+ipcMain.handle('pdf:stamp', async (_e, filePath: string, outPath: string, opts: pdfTools.StampOptions) =>
+  pdfTools.stampPdf(filePath, outPath, opts)
+);
+ipcMain.handle('pdf:annotateText', async (_e, filePath: string, outPath: string, opts: pdfTools.AnnotateTextOptions) =>
+  pdfTools.annotateText(filePath, outPath, opts)
 );
 ipcMain.handle('pdf:getInfo', async (_e, filePath: string) => pdfTools.getPdfInfo(filePath));

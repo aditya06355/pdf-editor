@@ -25,6 +25,90 @@ export interface PdfInfo {
   encrypted: boolean;
 }
 
+export type PagePlacement = 'all' | 'last' | number[];
+
+export type CornerPosition =
+  | 'bottom-right'
+  | 'bottom-left'
+  | 'top-right'
+  | 'top-left'
+  | 'center';
+
+export interface SignOptions {
+  /** Absolute path to PNG/JPG signature image (optional if text provided) */
+  imagePath?: string;
+  /** Typed signature text (used when no image, or as fallback) */
+  text?: string;
+  pages?: PagePlacement;
+  position?: CornerPosition;
+  /** Max width of signature on the page (points) */
+  maxWidth?: number;
+  opacity?: number;
+  margin?: number;
+}
+
+export type StampStyle = 'approved' | 'rejected' | 'draft' | 'confidential' | 'custom';
+
+export interface StampOptions {
+  style?: StampStyle;
+  /** Custom stamp label when style is custom (or override) */
+  label?: string;
+  /** Optional image stamp (PNG/JPG) instead of drawn badge */
+  imagePath?: string;
+  pages?: PagePlacement;
+  position?: CornerPosition;
+  maxWidth?: number;
+  opacity?: number;
+  margin?: number;
+  rotation?: number;
+}
+
+export interface AnnotateTextOptions {
+  text: string;
+  pages?: PagePlacement;
+  position?: CornerPosition;
+  fontSize?: number;
+  color?: { r: number; g: number; b: number };
+  margin?: number;
+}
+
+function resolvePageIndices(doc: PDFDocument, pages: PagePlacement = 'all'): number[] {
+  const count = doc.getPageCount();
+  if (pages === 'all') return doc.getPageIndices();
+  if (pages === 'last') return [count - 1];
+  return pages.map((p) => p - 1).filter((i) => i >= 0 && i < count);
+}
+
+function cornerXY(
+  pageWidth: number,
+  pageHeight: number,
+  boxW: number,
+  boxH: number,
+  position: CornerPosition,
+  margin: number
+): { x: number; y: number } {
+  switch (position) {
+    case 'bottom-left':
+      return { x: margin, y: margin };
+    case 'top-left':
+      return { x: margin, y: pageHeight - boxH - margin };
+    case 'top-right':
+      return { x: pageWidth - boxW - margin, y: pageHeight - boxH - margin };
+    case 'center':
+      return { x: (pageWidth - boxW) / 2, y: (pageHeight - boxH) / 2 };
+    case 'bottom-right':
+    default:
+      return { x: pageWidth - boxW - margin, y: margin };
+  }
+}
+
+async function embedImage(doc: PDFDocument, imagePath: string) {
+  const bytes = fs.readFileSync(imagePath);
+  const ext = path.extname(imagePath).toLowerCase();
+  if (ext === '.png') return doc.embedPng(bytes);
+  return doc.embedJpg(bytes);
+}
+
 function ensureDir(dir: string) {
   fs.mkdirSync(dir, { recursive: true });
 }
@@ -303,6 +387,196 @@ export async function addPageNumbers(
       color: rgb(0.2, 0.2, 0.2),
     });
   });
+
+  fs.writeFileSync(outPath, await doc.save());
+  return { outPath };
+}
+
+export async function signPdf(
+  filePath: string,
+  outPath: string,
+  opts: SignOptions
+): Promise<{ outPath: string }> {
+  const doc = await loadPdf(filePath);
+  const pages = resolvePageIndices(doc, opts.pages ?? 'last');
+  const position = opts.position ?? 'bottom-right';
+  const margin = opts.margin ?? 36;
+  const maxWidth = opts.maxWidth ?? 160;
+  const opacity = opts.opacity ?? 1;
+
+  if (opts.imagePath) {
+    const image = await embedImage(doc, opts.imagePath);
+    const scale = Math.min(1, maxWidth / image.width);
+    const w = image.width * scale;
+    const h = image.height * scale;
+    for (const i of pages) {
+      const page = doc.getPage(i);
+      const { width, height } = page.getSize();
+      const { x, y } = cornerXY(width, height, w, h, position, margin);
+      page.drawImage(image, { x, y, width: w, height: h, opacity });
+    }
+  } else {
+    const text = (opts.text || '').trim();
+    if (!text) throw new Error('Provide a signature image or typed signature text.');
+    const font = await doc.embedFont(StandardFonts.HelveticaOblique);
+    const fontSize = Math.min(36, Math.max(18, maxWidth / Math.max(text.length * 0.45, 4)));
+    const textWidth = font.widthOfTextAtSize(text, fontSize);
+    const textHeight = fontSize * 1.2;
+    for (const i of pages) {
+      const page = doc.getPage(i);
+      const { width, height } = page.getSize();
+      const { x, y } = cornerXY(width, height, textWidth, textHeight, position, margin);
+      page.drawText(text, {
+        x,
+        y: y + 4,
+        size: fontSize,
+        font,
+        color: rgb(0.05, 0.15, 0.35),
+        opacity,
+      });
+    }
+  }
+
+  fs.writeFileSync(outPath, await doc.save());
+  return { outPath };
+}
+
+const STAMP_PRESETS: Record<
+  Exclude<StampStyle, 'custom'>,
+  { label: string; color: { r: number; g: number; b: number } }
+> = {
+  approved: { label: 'APPROVED', color: { r: 0.12, g: 0.55, b: 0.32 } },
+  rejected: { label: 'REJECTED', color: { r: 0.75, g: 0.15, b: 0.18 } },
+  draft: { label: 'DRAFT', color: { r: 0.35, g: 0.4, b: 0.55 } },
+  confidential: { label: 'CONFIDENTIAL', color: { r: 0.7, g: 0.35, b: 0.1 } },
+};
+
+export async function stampPdf(
+  filePath: string,
+  outPath: string,
+  opts: StampOptions
+): Promise<{ outPath: string }> {
+  const doc = await loadPdf(filePath);
+  const pages = resolvePageIndices(doc, opts.pages ?? 'all');
+  const position = opts.position ?? 'top-right';
+  const margin = opts.margin ?? 28;
+  const maxWidth = opts.maxWidth ?? 180;
+  const opacity = opts.opacity ?? 0.9;
+  const rotation = opts.rotation ?? -12;
+
+  if (opts.imagePath) {
+    const image = await embedImage(doc, opts.imagePath);
+    const scale = Math.min(1, maxWidth / image.width);
+    const w = image.width * scale;
+    const h = image.height * scale;
+    for (const i of pages) {
+      const page = doc.getPage(i);
+      const { width, height } = page.getSize();
+      const { x, y } = cornerXY(width, height, w, h, position, margin);
+      page.drawImage(image, {
+        x,
+        y,
+        width: w,
+        height: h,
+        opacity,
+        rotate: degrees(rotation),
+      });
+    }
+  } else {
+    const style = opts.style ?? 'approved';
+    const preset = style === 'custom' ? null : STAMP_PRESETS[style];
+    const label = (opts.label || preset?.label || 'STAMP').toUpperCase();
+    const color = preset?.color ?? { r: 0.15, g: 0.35, b: 0.55 };
+    // Prefer embedded TTF on Windows so stamps also rasterize cleanly via pdfjs
+    let font;
+    try {
+      const fontkit = require('@pdf-lib/fontkit');
+      doc.registerFontkit(fontkit);
+      const arial = 'C:\\Windows\\Fonts\\arialbd.ttf';
+      if (fs.existsSync(arial)) {
+        font = await doc.embedFont(fs.readFileSync(arial));
+      } else {
+        font = await doc.embedFont(StandardFonts.HelveticaBold);
+      }
+    } catch {
+      font = await doc.embedFont(StandardFonts.HelveticaBold);
+    }
+    const fontSize = label.length > 10 ? 16 : 20;
+    const textWidth = font.widthOfTextAtSize(label, fontSize);
+    const padX = 14;
+    const padY = 10;
+    const boxW = textWidth + padX * 2;
+    const boxH = fontSize + padY * 2;
+
+    for (const i of pages) {
+      const page = doc.getPage(i);
+      const { width, height } = page.getSize();
+      const { x, y } = cornerXY(width, height, boxW, boxH, position, margin);
+      page.drawRectangle({
+        x,
+        y,
+        width: boxW,
+        height: boxH,
+        borderColor: rgb(color.r, color.g, color.b),
+        borderWidth: 3,
+        color: rgb(1, 1, 1),
+        opacity,
+        rotate: degrees(rotation),
+        borderOpacity: opacity,
+      });
+      page.drawText(label, {
+        x: x + padX,
+        y: y + padY,
+        size: fontSize,
+        font,
+        color: rgb(color.r, color.g, color.b),
+        opacity,
+        rotate: degrees(rotation),
+      });
+    }
+  }
+
+  fs.writeFileSync(outPath, await doc.save());
+  return { outPath };
+}
+
+export async function annotateText(
+  filePath: string,
+  outPath: string,
+  opts: AnnotateTextOptions
+): Promise<{ outPath: string }> {
+  const text = (opts.text || '').trim();
+  if (!text) throw new Error('Annotation text is required.');
+  const doc = await loadPdf(filePath);
+  const pages = resolvePageIndices(doc, opts.pages ?? 'all');
+  const position = opts.position ?? 'top-left';
+  const margin = opts.margin ?? 40;
+  const fontSize = opts.fontSize ?? 14;
+  const color = opts.color ?? { r: 0.1, g: 0.2, b: 0.45 };
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+
+  for (const i of pages) {
+    const page = doc.getPage(i);
+    const { width, height } = page.getSize();
+    const textWidth = font.widthOfTextAtSize(text, fontSize);
+    const { x, y } = cornerXY(width, height, textWidth, fontSize, position, margin);
+    // Soft highlight behind note
+    page.drawRectangle({
+      x: x - 6,
+      y: y - 4,
+      width: textWidth + 12,
+      height: fontSize + 10,
+      color: rgb(1, 0.95, 0.7),
+      opacity: 0.85,
+    });
+    page.drawText(text, {
+      x,
+      y: y + 2,
+      size: fontSize,
+      font,
+      color: rgb(color.r, color.g, color.b),
+    });
+  }
 
   fs.writeFileSync(outPath, await doc.save());
   return { outPath };

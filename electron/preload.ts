@@ -39,6 +39,12 @@ const api = {
     outPath: string,
     opts?: { format?: string; position?: string; start?: number; fontSize?: number }
   ) => ipcRenderer.invoke('pdf:pageNumbers', filePath, outPath, opts ?? {}),
+  sign: (filePath: string, outPath: string, opts: Record<string, unknown>) =>
+    ipcRenderer.invoke('pdf:sign', filePath, outPath, opts),
+  stamp: (filePath: string, outPath: string, opts: Record<string, unknown>) =>
+    ipcRenderer.invoke('pdf:stamp', filePath, outPath, opts),
+  annotateText: (filePath: string, outPath: string, opts: Record<string, unknown>) =>
+    ipcRenderer.invoke('pdf:annotateText', filePath, outPath, opts),
 };
 
 contextBridge.exposeInMainWorld('pdfEditor', api);

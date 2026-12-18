@@ -17,7 +17,7 @@ export const TOOLS: ToolDef[] = [
     description: 'Combine multiple PDFs into one file',
     category: 'Organize',
     status: 'ready',
-    accent: '#3d8b6e',
+    accent: '#2f7a5b',
   },
   {
     id: 'split',
@@ -25,7 +25,7 @@ export const TOOLS: ToolDef[] = [
     description: 'Split into single pages or custom ranges',
     category: 'Organize',
     status: 'ready',
-    accent: '#2f6f5a',
+    accent: '#348566',
   },
   {
     id: 'compress',
@@ -33,7 +33,7 @@ export const TOOLS: ToolDef[] = [
     description: 'Reduce file size (metadata + object streams)',
     category: 'Organize',
     status: 'ready',
-    accent: '#4a9d7c',
+    accent: '#3a9170',
   },
   {
     id: 'rotate',
@@ -41,7 +41,7 @@ export const TOOLS: ToolDef[] = [
     description: 'Rotate pages by 90°, 180°, or 270°',
     category: 'Organize',
     status: 'ready',
-    accent: '#3a7a62',
+    accent: '#2c6e54',
   },
   {
     id: 'organize',
@@ -49,7 +49,7 @@ export const TOOLS: ToolDef[] = [
     description: 'Reorder or delete pages',
     category: 'Organize',
     status: 'ready',
-    accent: '#356f58',
+    accent: '#27634c',
   },
   {
     id: 'pdf-to-images',
@@ -116,12 +116,28 @@ export const TOOLS: ToolDef[] = [
     accent: '#5f3340',
   },
   {
-    id: 'annotate',
-    name: 'Annotate / Sign',
-    description: 'Draw, text, and signature tools — planned',
+    id: 'sign',
+    name: 'Sign PDF',
+    description: 'Place an image or typed signature on pages',
     category: 'Edit',
-    status: 'stub',
-    accent: '#4a6b8b',
+    status: 'ready',
+    accent: '#3d6f8b',
+  },
+  {
+    id: 'stamp',
+    name: 'Stamp PDF',
+    description: 'Apply APPROVED, DRAFT, or custom stamps',
+    category: 'Edit',
+    status: 'ready',
+    accent: '#356482',
+  },
+  {
+    id: 'annotate',
+    name: 'Text note',
+    description: 'Add a highlighted text annotation',
+    category: 'Edit',
+    status: 'ready',
+    accent: '#2f5974',
   },
   {
     id: 'crop',
