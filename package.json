@@ -13,6 +13,7 @@
     "preview": "vite preview",
     "electron:dev": "tsc -p tsconfig.electron.json && concurrently -k \"vite\" \"wait-on http://localhost:5173 && cross-env ELECTRON_DEV=1 electron .\"",
     "smoke": "tsc -p tsconfig.electron.json && node scripts/smoke-test.js",
+    "matrix": "tsc -p tsconfig.electron.json && node scripts/matrix-test.js",
     "dist": "npm run build && electron-builder --win",
     "dist:dir": "npm run build && electron-builder --win --dir"
   },

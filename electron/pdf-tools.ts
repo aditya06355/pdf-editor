@@ -113,36 +113,39 @@ function ensureDir(dir: string) {
   fs.mkdirSync(dir, { recursive: true });
 }
 
-async function loadPdf(filePath: string, password?: string) {
+async function loadPdf(filePath: string, password?: string, opts?: { allowEncrypted?: boolean }) {
   const bytes = fs.readFileSync(filePath);
-  try {
+  const allowEncrypted = opts?.allowEncrypted === true;
+
+  if (password) {
     return await PDFDocument.load(bytes, {
-      ignoreEncryption: !password,
       password,
+      ignoreEncryption: false,
       updateMetadata: false,
     });
-  } catch (err) {
-    if (password) {
-      return await PDFDocument.load(bytes, {
-        password,
-        ignoreEncryption: false,
-        updateMetadata: false,
-      });
-    }
-    throw err;
   }
+
+  // Probe encryption without permanently loading via ignoreEncryption for editing
+  const probe = await PDFDocument.load(bytes, {
+    ignoreEncryption: true,
+    updateMetadata: false,
+  });
+  if (probe.isEncrypted && !allowEncrypted) {
+    throw new Error(
+      'This PDF is password-protected. Use Unlock PDF first, then run this tool on the unlocked file.'
+    );
+  }
+  return probe;
 }
 
 export async function getPdfInfo(filePath: string): Promise<PdfInfo> {
   const bytes = fs.readFileSync(filePath);
-  let encrypted = false;
   try {
     const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
-    encrypted = doc.isEncrypted;
     return {
       pageCount: doc.getPageCount(),
       title: doc.getTitle() || undefined,
-      encrypted,
+      encrypted: doc.isEncrypted,
     };
   } catch {
     return { pageCount: 0, encrypted: true };
@@ -183,6 +186,11 @@ export async function splitPdf(
     }
   } else {
     const parsed = parseRanges(ranges || '1', doc.getPageCount());
+    if (!parsed.length) {
+      throw new Error(
+        `No pages matched ranges "${ranges || ''}" (document has ${doc.getPageCount()} page(s)).`
+      );
+    }
     for (let r = 0; r < parsed.length; r++) {
       const indices = parsed[r];
       const out = await PDFDocument.create();
@@ -485,7 +493,11 @@ export async function stampPdf(
   } else {
     const style = opts.style ?? 'approved';
     const preset = style === 'custom' ? null : STAMP_PRESETS[style];
-    const label = (opts.label || preset?.label || 'STAMP').toUpperCase();
+    const rawLabel = (opts.label || preset?.label || '').trim();
+    if (style === 'custom' && !opts.imagePath && !rawLabel) {
+      throw new Error('Custom stamp requires a label or an image.');
+    }
+    const label = (rawLabel || preset?.label || 'STAMP').toUpperCase();
     const color = preset?.color ?? { r: 0.15, g: 0.35, b: 0.55 };
     // Prefer embedded TTF on Windows so stamps also rasterize cleanly via pdfjs
     let font;

@@ -1,0 +1,568 @@
+/**
+ * Vigorous matrix test for PDF Editor tools.
+ * Generates fixtures, runs operations, writes JSON results.
+ */
+const fs = require('fs');
+const path = require('path');
+const { PDFDocument, rgb, StandardFonts } = require('@cantoo/pdf-lib');
+const fontkit = require('@pdf-lib/fontkit');
+
+const ROOT = path.join(__dirname, '..');
+const FIX = path.join(ROOT, 'matrix-fixtures');
+const OUT = path.join(ROOT, 'matrix-output');
+const RESULTS = path.join(OUT, 'results.json');
+
+const tools = require('../dist-electron/pdf-tools.js');
+
+function ensure(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+}
+
+function bytesOf(p) {
+  return fs.statSync(p).size;
+}
+
+function fmt(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+async function embedArial(doc, bold = false) {
+  doc.registerFontkit(fontkit);
+  const file = bold ? 'C:\\Windows\\Fonts\\arialbd.ttf' : 'C:\\Windows\\Fonts\\arial.ttf';
+  return doc.embedFont(fs.readFileSync(file));
+}
+
+/** Solid JPEG via canvas */
+function makeJpeg(filePath, w, h, color) {
+  const { createCanvas } = require('@napi-rs/canvas');
+  const canvas = createCanvas(w, h);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `${Math.max(16, Math.floor(w / 20))}px sans-serif`;
+  ctx.fillText(`${w}x${h}`, 20, 40);
+  fs.writeFileSync(filePath, canvas.toBuffer('image/jpeg', 0.85));
+}
+
+/** PNG with transparency (signature-like strokes) */
+function makeTransparentPng(filePath, w, h, stroke) {
+  const { createCanvas } = require('@napi-rs/canvas');
+  const canvas = createCanvas(w, h);
+  const ctx = canvas.getContext('2d');
+  // transparent background
+  ctx.clearRect(0, 0, w, h);
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = Math.max(3, Math.floor(w / 80));
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(w * 0.1, h * 0.65);
+  ctx.quadraticCurveTo(w * 0.35, h * 0.1, w * 0.55, h * 0.55);
+  ctx.quadraticCurveTo(w * 0.75, h * 0.95, w * 0.9, h * 0.35);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(w * 0.15, h * 0.75);
+  ctx.lineTo(w * 0.45, h * 0.75);
+  ctx.stroke();
+  fs.writeFileSync(filePath, canvas.toBuffer('image/png'));
+}
+
+async function makeTextPdf(filePath, pages, title, paragraphs = 3) {
+  const doc = await PDFDocument.create();
+  const font = await embedArial(doc);
+  const bold = await embedArial(doc, true);
+  const lorem =
+    'Offline PDF editing keeps documents on this Windows PC. Merge, split, compress, rotate, protect, watermark, sign, and stamp without uploading files to third-party servers.';
+  for (let i = 0; i < pages; i++) {
+    const page = doc.addPage([612, 792]);
+    page.drawText(`${title} — page ${i + 1}`, { x: 48, y: 740, size: 18, font: bold, color: rgb(0.1, 0.2, 0.15) });
+    let y = 700;
+    for (let p = 0; p < paragraphs; p++) {
+      const line = `${lorem} (${p + 1})`;
+      page.drawText(line.slice(0, 95), { x: 48, y, size: 11, font, color: rgb(0.15, 0.15, 0.15) });
+      y -= 18;
+      page.drawText(line.slice(95, 190) || lorem.slice(0, 90), { x: 48, y, size: 11, font, color: rgb(0.15, 0.15, 0.15) });
+      y -= 28;
+    }
+  }
+  fs.writeFileSync(filePath, await doc.save());
+}
+
+async function makeImageHeavyPdf(filePath, pages, jpegPath) {
+  const doc = await PDFDocument.create();
+  const jpgBytes = fs.readFileSync(jpegPath);
+  const image = await doc.embedJpg(jpgBytes);
+  const font = await embedArial(doc);
+  for (let i = 0; i < pages; i++) {
+    const page = doc.addPage([612, 792]);
+    const scale = Math.min(516 / image.width, 500 / image.height);
+    const w = image.width * scale;
+    const h = image.height * scale;
+    page.drawImage(image, { x: 48, y: 792 - 48 - h, width: w, height: h });
+    page.drawText(`Image-heavy page ${i + 1}`, { x: 48, y: 36, size: 12, font, color: rgb(0.2, 0.2, 0.2) });
+  }
+  fs.writeFileSync(filePath, await doc.save());
+}
+
+async function makeMixedPdf(filePath, pages, jpegPath) {
+  const doc = await PDFDocument.create();
+  const font = await embedArial(doc);
+  const jpgBytes = fs.readFileSync(jpegPath);
+  const image = await doc.embedJpg(jpgBytes);
+  for (let i = 0; i < pages; i++) {
+    const page = doc.addPage([612, 792]);
+    page.drawText(`Mixed content — page ${i + 1}`, { x: 48, y: 740, size: 16, font, color: rgb(0.1, 0.25, 0.2) });
+    if (i % 2 === 0) {
+      const scale = Math.min(400 / image.width, 280 / image.height);
+      page.drawImage(image, { x: 48, y: 400, width: image.width * scale, height: image.height * scale });
+    } else {
+      page.drawText('Text-only alternate page for mixed documents.', { x: 48, y: 680, size: 12, font });
+      page.drawRectangle({ x: 48, y: 500, width: 200, height: 120, color: rgb(0.85, 0.92, 0.88) });
+    }
+  }
+  fs.writeFileSync(filePath, await doc.save());
+}
+
+const cases = [];
+
+function record(tool, fixture, ok, detail, meta = {}) {
+  cases.push({
+    tool,
+    fixture,
+    ok,
+    detail: String(detail).slice(0, 500),
+    ...meta,
+    at: new Date().toISOString(),
+  });
+  const mark = ok ? 'PASS' : 'FAIL';
+  console.log(`[${mark}] ${tool} :: ${fixture} — ${detail}`);
+}
+
+async function run(name, fixture, fn) {
+  try {
+    const detail = await fn();
+    record(name, fixture, true, detail || 'ok');
+  } catch (err) {
+    record(name, fixture, false, err && err.stack ? err.stack.split('\n').slice(0, 4).join(' | ') : String(err));
+  }
+}
+
+async function buildFixtures() {
+  ensure(FIX);
+  ensure(path.join(FIX, 'images'));
+  ensure(path.join(FIX, 'signatures'));
+
+  // Images
+  const smallJpg = path.join(FIX, 'images', 'photo-small.jpg');
+  const largeJpg = path.join(FIX, 'images', 'photo-large.jpg');
+  const stampPng = path.join(FIX, 'images', 'stamp-badge.png');
+  makeJpeg(smallJpg, 320, 240, '#3d6f8b');
+  makeJpeg(largeJpg, 1600, 1200, '#2f7a5b');
+  makeTransparentPng(stampPng, 240, 120, '#1f5c43');
+
+  // Signatures
+  const sigSmall = path.join(FIX, 'signatures', 'sig-small-transparent.png');
+  const sigLarge = path.join(FIX, 'signatures', 'sig-large-transparent.png');
+  const sigJpeg = path.join(FIX, 'signatures', 'sig-photo.jpg');
+  makeTransparentPng(sigSmall, 200, 80, '#0a2540');
+  makeTransparentPng(sigLarge, 900, 360, '#102a43');
+  makeJpeg(sigJpeg, 600, 200, '#f5f0e8');
+  // Overlay faux ink on jpeg via second canvas pass already filled — fine for matrix
+  const adityaSig = 'C:\\Aditya\\signature Aditya.png';
+
+  // PDFs
+  const small1 = path.join(FIX, 'small-1page-text.pdf');
+  const small3 = path.join(FIX, 'small-3page-text.pdf');
+  const medium10 = path.join(FIX, 'medium-10page-text.pdf');
+  const large30 = path.join(FIX, 'large-30page-text.pdf');
+  const imgHeavy = path.join(FIX, 'image-heavy-5page.pdf');
+  const mixed = path.join(FIX, 'mixed-8page.pdf');
+  const singleImg = path.join(FIX, 'single-page-image.pdf');
+
+  await makeTextPdf(small1, 1, 'Small single', 4);
+  await makeTextPdf(small3, 3, 'Small multi', 5);
+  await makeTextPdf(medium10, 10, 'Medium text', 8);
+  await makeTextPdf(large30, 30, 'Large text', 10);
+  await makeImageHeavyPdf(imgHeavy, 5, largeJpg);
+  await makeMixedPdf(mixed, 8, smallJpg);
+  await makeImageHeavyPdf(singleImg, 1, smallJpg);
+
+  // Password-protected from small3
+  const protectedPdf = path.join(FIX, 'protected-small3.pdf');
+  await tools.protectPdf(small3, protectedPdf, 'matrix-secret');
+
+  const catalog = {
+    small1,
+    small3,
+    medium10,
+    large30,
+    imgHeavy,
+    mixed,
+    singleImg,
+    protectedPdf,
+    smallJpg,
+    largeJpg,
+    stampPng,
+    sigSmall,
+    sigLarge,
+    sigJpeg,
+    adityaSig: fs.existsSync(adityaSig) ? adityaSig : null,
+  };
+
+  const sizes = {};
+  for (const [k, v] of Object.entries(catalog)) {
+    if (v && fs.existsSync(v)) sizes[k] = { path: v, bytes: bytesOf(v), human: fmt(bytesOf(v)) };
+  }
+  fs.writeFileSync(path.join(FIX, 'catalog.json'), JSON.stringify(sizes, null, 2));
+  console.log('\n=== Fixtures ===');
+  for (const [k, s] of Object.entries(sizes)) console.log(`  ${k}: ${s.human}`);
+  return catalog;
+}
+
+async function main() {
+  ensure(OUT);
+  fs.rmSync(OUT, { recursive: true, force: true });
+  ensure(OUT);
+
+  // Ensure electron tools compiled
+  const { execSync } = require('child_process');
+  execSync('npx tsc -p tsconfig.electron.json', { cwd: ROOT, stdio: 'inherit' });
+
+  // Re-require after compile
+  delete require.cache[require.resolve('../dist-electron/pdf-tools.js')];
+  Object.assign(tools, require('../dist-electron/pdf-tools.js'));
+
+  const F = await buildFixtures();
+  const o = (name) => path.join(OUT, name);
+
+  // --- Merge ---
+  await run('merge', 'small1+small3', async () => {
+    const r = await tools.mergePdfs([F.small1, F.small3], o('merged-small.pdf'));
+    if (r.pageCount !== 4) throw new Error(`expected 4 pages, got ${r.pageCount}`);
+    return `${r.pageCount} pages, ${fmt(bytesOf(r.outPath))}`;
+  });
+  await run('merge', 'mixed+imgHeavy+medium10', async () => {
+    const r = await tools.mergePdfs([F.mixed, F.imgHeavy, F.medium10], o('merged-big.pdf'));
+    return `${r.pageCount} pages, ${fmt(bytesOf(r.outPath))}`;
+  });
+  await run('merge', 'large30+small1', async () => {
+    const r = await tools.mergePdfs([F.large30, F.small1], o('merged-large.pdf'));
+    return `${r.pageCount} pages, ${fmt(bytesOf(r.outPath))}`;
+  });
+
+  // --- Split ---
+  await run('split', 'small3 each', async () => {
+    const dir = o('split-each');
+    const r = await tools.splitPdf(F.small3, 'each', dir);
+    if (r.files.length !== 3) throw new Error(`expected 3 files, got ${r.files.length}`);
+    return `${r.files.length} files`;
+  });
+  await run('split', 'medium10 ranges 1-3,5,8-10', async () => {
+    const dir = o('split-ranges');
+    const r = await tools.splitPdf(F.medium10, 'ranges', dir, '1-3,5,8-10');
+    return `${r.files.length} range files`;
+  });
+  await run('split', 'large30 each (first check count)', async () => {
+    const dir = o('split-large');
+    const r = await tools.splitPdf(F.large30, 'each', dir);
+    if (r.files.length !== 30) throw new Error(`expected 30, got ${r.files.length}`);
+    return `${r.files.length} files`;
+  });
+
+  // --- Compress ---
+  for (const key of ['small3', 'imgHeavy', 'large30', 'mixed']) {
+    await run('compress', key, async () => {
+      const r = await tools.compressPdf(F[key], o(`compressed-${key}.pdf`), 60);
+      return `${fmt(r.beforeBytes)} → ${fmt(r.afterBytes)}`;
+    });
+  }
+
+  // --- Rotate ---
+  await run('rotate', 'small1 90', async () => {
+    await tools.rotatePdf(F.small1, o('rotated-90.pdf'), 90, 'all');
+    return '90°';
+  });
+  await run('rotate', 'imgHeavy 180', async () => {
+    await tools.rotatePdf(F.imgHeavy, o('rotated-180.pdf'), 180, 'all');
+    return '180°';
+  });
+  await run('rotate', 'medium10 pages 1,5,10 @ 270', async () => {
+    await tools.rotatePdf(F.medium10, o('rotated-partial.pdf'), 270, [1, 5, 10]);
+    return 'pages 1,5,10';
+  });
+
+  // --- Organize ---
+  await run('organize', 'small3 reverse delete none', async () => {
+    const r = await tools.organizePages(F.small3, o('org-reverse.pdf'), [3, 2, 1], []);
+    if (r.pageCount !== 3) throw new Error('pageCount');
+    return `${r.pageCount} pages`;
+  });
+  await run('organize', 'medium10 drop 2,4,6', async () => {
+    const order = [1, 3, 5, 7, 8, 9, 10];
+    const r = await tools.organizePages(F.medium10, o('org-drop.pdf'), order, []);
+    if (r.pageCount !== 7) throw new Error(`expected 7 got ${r.pageCount}`);
+    return `${r.pageCount} pages`;
+  });
+
+  // --- PDF → images ---
+  await run('pdfToImages', 'small1 png', async () => {
+    const r = await tools.pdfToImages(F.small1, o('img-small1'), 'png', 1.5);
+    return `${r.files.length} png`;
+  });
+  await run('pdfToImages', 'imgHeavy jpg', async () => {
+    const r = await tools.pdfToImages(F.imgHeavy, o('img-heavy'), 'jpg', 1.0);
+    return `${r.files.length} jpg`;
+  });
+  await run('pdfToImages', 'mixed png', async () => {
+    const r = await tools.pdfToImages(F.mixed, o('img-mixed'), 'png', 1.25);
+    return `${r.files.length} png`;
+  });
+
+  // --- Images → PDF ---
+  await run('imagesToPdf', 'smallJpg+largeJpg', async () => {
+    const r = await tools.imagesToPdf([F.smallJpg, F.largeJpg], o('from-photos.pdf'));
+    if (r.pageCount !== 2) throw new Error('pages');
+    return `${r.pageCount} pages ${fmt(bytesOf(r.outPath))}`;
+  });
+  await run('imagesToPdf', 'png+jpg mix', async () => {
+    const r = await tools.imagesToPdf([F.stampPng, F.smallJpg, F.sigSmall], o('from-mixed-images.pdf'));
+    return `${r.pageCount} pages`;
+  });
+
+  // --- Protect / Unlock ---
+  await run('protect', 'small3', async () => {
+    await tools.protectPdf(F.small3, o('prot-small3.pdf'), 'test-pass-1');
+    return fmt(bytesOf(o('prot-small3.pdf')));
+  });
+  await run('unlock', 'prot-small3 correct password', async () => {
+    await tools.unlockPdf(o('prot-small3.pdf'), o('unlocked-small3.pdf'), 'test-pass-1');
+    const info = await tools.getPdfInfo(o('unlocked-small3.pdf'));
+    if (info.pageCount !== 3) throw new Error('pages after unlock');
+    return `pages=${info.pageCount}`;
+  });
+  await run('unlock', 'wrong password (expect fail)', async () => {
+    try {
+      await tools.unlockPdf(o('prot-small3.pdf'), o('unlocked-bad.pdf'), 'wrong-password');
+      throw new Error('should have failed with wrong password');
+    } catch (e) {
+      if (String(e).includes('should have failed')) throw e;
+      return `correctly rejected: ${String(e.message || e).slice(0, 120)}`;
+    }
+  });
+  await run('unlock', 'fixture protected-small3', async () => {
+    await tools.unlockPdf(F.protectedPdf, o('unlocked-fixture.pdf'), 'matrix-secret');
+    return 'ok';
+  });
+  await run('merge', 'protected without unlock (expect fail)', async () => {
+    try {
+      await tools.mergePdfs([F.small1, F.protectedPdf], o('merge-prot-bad.pdf'));
+      throw new Error('should have blocked encrypted input');
+    } catch (e) {
+      if (String(e).includes('should have blocked')) throw e;
+      return `blocked: ${String(e.message || e).slice(0, 140)}`;
+    }
+  });
+  await run('split', 'out-of-range (expect fail)', async () => {
+    try {
+      await tools.splitPdf(F.small3, 'ranges', o('split-oob'), '99-100');
+      throw new Error('should have rejected empty ranges');
+    } catch (e) {
+      if (String(e).includes('should have rejected')) throw e;
+      return `blocked: ${String(e.message || e).slice(0, 140)}`;
+    }
+  });
+
+  // --- Watermark / Page numbers ---
+  await run('watermark', 'small3', async () => {
+    await tools.watermarkPdf(F.small3, o('wm-small3.pdf'), 'CONFIDENTIAL', { opacity: 0.2 });
+    return 'ok';
+  });
+  await run('watermark', 'imgHeavy', async () => {
+    await tools.watermarkPdf(F.imgHeavy, o('wm-img.pdf'), 'DRAFT', { opacity: 0.3, fontSize: 64 });
+    return 'ok';
+  });
+  await run('pageNumbers', 'medium10', async () => {
+    await tools.addPageNumbers(F.medium10, o('pn-medium.pdf'), { format: 'Page {n} of {total}' });
+    return 'ok';
+  });
+  await run('pageNumbers', 'large30 bottom-right', async () => {
+    await tools.addPageNumbers(F.large30, o('pn-large.pdf'), {
+      position: 'bottom-right',
+      format: '{n}',
+    });
+    return 'ok';
+  });
+
+  // --- Sign ---
+  await run('sign', 'typed on small1', async () => {
+    await tools.signPdf(F.small1, o('sign-typed-small.pdf'), {
+      text: 'Aditya Maheshwari',
+      pages: 'last',
+      position: 'bottom-right',
+    });
+    return 'typed';
+  });
+  await run('sign', 'typed on all large30', async () => {
+    await tools.signPdf(F.large30, o('sign-typed-large.pdf'), {
+      text: 'A. Maheshwari',
+      pages: 'all',
+      position: 'bottom-left',
+      maxWidth: 140,
+    });
+    return 'typed all pages';
+  });
+  await run('sign', 'small transparent PNG', async () => {
+    await tools.signPdf(F.mixed, o('sign-png-small.pdf'), {
+      imagePath: F.sigSmall,
+      pages: 'last',
+      position: 'bottom-right',
+    });
+    return 'png transparent';
+  });
+  await run('sign', 'large transparent PNG', async () => {
+    await tools.signPdf(F.medium10, o('sign-png-large.pdf'), {
+      imagePath: F.sigLarge,
+      pages: 'last',
+      maxWidth: 200,
+    });
+    return 'large png scaled';
+  });
+  await run('sign', 'JPEG signature photo', async () => {
+    await tools.signPdf(F.small3, o('sign-jpeg.pdf'), {
+      imagePath: F.sigJpeg,
+      pages: 'all',
+      position: 'bottom-right',
+      maxWidth: 150,
+    });
+    return 'jpeg';
+  });
+  if (F.adityaSig) {
+    await run('sign', 'Aditya real signature PNG', async () => {
+      await tools.signPdf(F.imgHeavy, o('sign-aditya.pdf'), {
+        imagePath: F.adityaSig,
+        pages: 'last',
+        position: 'bottom-right',
+        maxWidth: 180,
+      });
+      return 'real signature';
+    });
+  }
+
+  // --- Stamp ---
+  for (const style of ['approved', 'rejected', 'draft', 'confidential']) {
+    await run('stamp', `${style} on small3`, async () => {
+      await tools.stampPdf(F.small3, o(`stamp-${style}.pdf`), {
+        style,
+        pages: 'all',
+        position: 'top-right',
+      });
+      return style;
+    });
+  }
+  await run('stamp', 'custom PAID on mixed', async () => {
+    await tools.stampPdf(F.mixed, o('stamp-custom.pdf'), {
+      style: 'custom',
+      label: 'PAID',
+      pages: 'last',
+      position: 'center',
+    });
+    return 'PAID';
+  });
+  await run('stamp', 'image stamp PNG', async () => {
+    await tools.stampPdf(F.small1, o('stamp-image.pdf'), {
+      imagePath: F.stampPng,
+      pages: 'all',
+      position: 'top-left',
+      rotation: -8,
+    });
+    return 'image stamp';
+  });
+  await run('stamp', 'image on large30 last', async () => {
+    await tools.stampPdf(F.large30, o('stamp-large-last.pdf'), {
+      imagePath: F.stampPng,
+      pages: 'last',
+      position: 'top-right',
+    });
+    return 'ok';
+  });
+
+  // --- Annotate ---
+  await run('annotate', 'text note small3', async () => {
+    await tools.annotateText(F.small3, o('note-small3.pdf'), {
+      text: 'Reviewed 2026-12-18',
+      pages: 'all',
+      position: 'top-left',
+    });
+    return 'ok';
+  });
+  await run('annotate', 'text note imgHeavy last', async () => {
+    await tools.annotateText(F.imgHeavy, o('note-img.pdf'), {
+      text: 'Photo pages OK',
+      pages: 'last',
+      position: 'bottom-left',
+    });
+    return 'ok';
+  });
+
+  // --- Combo / stress ---
+  await run('combo', 'merge→watermark→sign→stamp', async () => {
+    const merged = o('combo-merged.pdf');
+    await tools.mergePdfs([F.small1, F.singleImg], merged);
+    const wm = o('combo-wm.pdf');
+    await tools.watermarkPdf(merged, wm, 'INTERNAL', { opacity: 0.15 });
+    const signed = o('combo-signed.pdf');
+    await tools.signPdf(wm, signed, {
+      imagePath: F.sigSmall,
+      pages: 'last',
+      position: 'bottom-right',
+    });
+    const stamped = o('combo-final.pdf');
+    await tools.stampPdf(signed, stamped, { style: 'approved', pages: 'all', position: 'top-right' });
+    const info = await tools.getPdfInfo(stamped);
+    return `pages=${info.pageCount} size=${fmt(bytesOf(stamped))}`;
+  });
+
+  await run('combo', 'protect→unlock→pageNumbers→compress', async () => {
+    const prot = o('combo2-prot.pdf');
+    await tools.protectPdf(F.medium10, prot, 'combo2');
+    const unlocked = o('combo2-unlock.pdf');
+    await tools.unlockPdf(prot, unlocked, 'combo2');
+    const numbered = o('combo2-num.pdf');
+    await tools.addPageNumbers(unlocked, numbered, { format: '{n}/{total}' });
+    const c = await tools.compressPdf(numbered, o('combo2-out.pdf'), 50);
+    return `${fmt(c.beforeBytes)} → ${fmt(c.afterBytes)}`;
+  });
+
+  // Evidence rasters
+  await run('evidence', 'raster sign-aditya or sign-png', async () => {
+    const src = fs.existsSync(o('sign-aditya.pdf')) ? o('sign-aditya.pdf') : o('sign-png-large.pdf');
+    const dir = o('evidence-sign');
+    const r = await tools.pdfToImages(src, dir, 'png', 1.2);
+    return `${r.files.length} pages from ${path.basename(src)}`;
+  });
+  await run('evidence', 'raster stamp-approved', async () => {
+    const r = await tools.pdfToImages(o('stamp-approved.pdf'), o('evidence-stamp'), 'png', 1.2);
+    return `${r.files.length} pages`;
+  });
+
+  const passed = cases.filter((c) => c.ok).length;
+  const failed = cases.filter((c) => !c.ok).length;
+  const summary = {
+    total: cases.length,
+    passed,
+    failed,
+    fixtures: JSON.parse(fs.readFileSync(path.join(FIX, 'catalog.json'), 'utf8')),
+    cases,
+  };
+  fs.writeFileSync(RESULTS, JSON.stringify(summary, null, 2));
+  console.log(`\n=== SUMMARY ${passed}/${cases.length} passed, ${failed} failed ===`);
+  console.log('Results:', RESULTS);
+  if (failed) process.exitCode = 1;
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

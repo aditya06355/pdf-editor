@@ -3,6 +3,8 @@ dist/
 dist-electron/
 release/
 smoke-output/
+matrix-fixtures/
+matrix-output/
 *.log
 .DS_Store
 Thumbs.db
@@ -11,5 +13,3 @@ Thumbs.db
 *.local
 .vite/
 out/
-
-smoke-output/
