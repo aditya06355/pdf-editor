@@ -483,10 +483,12 @@ async function main() {
     return 'letter+landscape+square';
   });
   await run('organize', 'page previews small3', async () => {
-    const shots = await tools.renderPagePreviews(F.small3, 0.25);
+    const shots = await tools.renderPagePreviews(F.small3, 0.9);
     if (shots.length !== 3) throw new Error(`expected 3 previews, got ${shots.length}`);
     if (!String(shots[0].dataUrl).startsWith('data:image/png')) throw new Error('preview not png');
-    return `${shots.length} previews`;
+    const bytes = Buffer.from(String(shots[0].dataUrl).split(',')[1], 'base64').length;
+    if (bytes < 4000) throw new Error(`preview PNG too small (${bytes} bytes)`);
+    return `${shots.length} previews, ${bytes} bytes`;
   });
   await run('removeBookmarks', 'small3 outlines', async () => {
     const { PDFDocument, PDFName } = require('@cantoo/pdf-lib');

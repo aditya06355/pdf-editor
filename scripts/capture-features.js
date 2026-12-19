@@ -70,6 +70,20 @@ async function makePdf(filePath, pages, label, size = [612, 792]) {
       font,
       color: rgb(1, 1, 1),
     });
+    page.drawText(`Visible text on page ${i + 1}`, {
+      x: 52,
+      y: size[1] - 180,
+      size: 28,
+      font,
+      color: rgb(0.08, 0.12, 0.1),
+    });
+    page.drawText('This line should be readable in Organize previews.', {
+      x: 52,
+      y: size[1] - 220,
+      size: 14,
+      font,
+      color: rgb(0.12, 0.18, 0.15),
+    });
   }
   fs.writeFileSync(filePath, await doc.save());
 }
@@ -143,7 +157,7 @@ app.whenReady().then(async () => {
 
   const win = new BrowserWindow({
     width: 1280,
-    height: 900,
+    height: 980,
     show: true,
     backgroundColor: '#f7faf8',
     webPreferences: {
@@ -158,7 +172,7 @@ app.whenReady().then(async () => {
   await sleep(1800);
   win.show();
   win.focus();
-  for (const h of [901, 900]) {
+  for (const h of [981, 980]) {
     win.setSize(1280, h);
     await sleep(200);
   }

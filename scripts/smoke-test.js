@@ -130,11 +130,15 @@ async function main() {
   await tools.watermarkPdf(mixedSize, wmMixed, 'CENTER', { opacity: 0.35, fontSize: 36 });
   console.log('watermark mixed sizes: ok');
 
-  const previews = await tools.renderPagePreviews(merged, 0.25);
+  const previews = await tools.renderPagePreviews(merged, 0.9);
   if (previews.length !== 5 || !previews[0].dataUrl.startsWith('data:image/png')) {
     throw new Error('page previews failed');
   }
-  console.log('page previews:', previews.length);
+  const previewPng = Buffer.from(previews[0].dataUrl.split(',')[1], 'base64');
+  if (previewPng.length < 4000) {
+    throw new Error(`page preview PNG too small (${previewPng.length} bytes); text likely missing`);
+  }
+  console.log('page previews:', previews.length, previewPng.length, 'bytes');
 
   const protectedPdf = path.join(outDir, 'protected.pdf');
   await tools.protectPdf(merged, protectedPdf, 'secret123');

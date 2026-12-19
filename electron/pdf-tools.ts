@@ -878,8 +878,10 @@ export async function pdfToImages(
     context.fillRect(0, 0, canvas.width, canvas.height);
     await page.render({
       canvasContext: context as any,
+      canvas: canvas as any,
       viewport,
       canvasFactory,
+      intent: 'display',
     } as any).promise;
     const outPath = path.join(outDir, `${base}-page-${i}.${format}`);
     const buf =
@@ -937,7 +939,7 @@ export async function removeAttachments(
 
 export async function renderPagePreviews(
   filePath: string,
-  scale = 0.28
+  scale = 0.9
 ): Promise<Array<{ page: number; dataUrl: string }>> {
   const tmp = path.join(os.tmpdir(), `pdf-editor-preview-${Date.now()}-${Math.random().toString(16).slice(2)}`);
   try {

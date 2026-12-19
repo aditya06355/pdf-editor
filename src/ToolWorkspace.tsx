@@ -462,7 +462,7 @@ function OrganizeTool() {
     try {
       const info = await window.pdfEditor.getInfo(paths[0]);
       setOrder(Array.from({ length: info.pageCount }, (_, i) => i + 1));
-      const shots = await window.pdfEditor.pagePreviews(paths[0], 0.28);
+      const shots = await window.pdfEditor.pagePreviews(paths[0], 0.9);
       const map: Record<number, string> = {};
       for (const shot of shots) map[shot.page] = shot.dataUrl;
       setPreviews(map);
