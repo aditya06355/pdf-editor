@@ -524,7 +524,14 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
         >
           Single page
         </button>
-        <button type="button" className={`icon-btn${viewMode === 'two' ? ' active' : ''}`} onClick={() => setViewMode('two')}>
+        <button
+          type="button"
+          className={`icon-btn${viewMode === 'two' ? ' active' : ''}`}
+          onClick={() => {
+            setViewMode('two');
+            setFit('width');
+          }}
+        >
           Two page
         </button>
         <button type="button" className="icon-btn" onClick={() => setRotation((r) => (r + 270) % 360)}>

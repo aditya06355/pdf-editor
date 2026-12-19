@@ -373,6 +373,8 @@ app.whenReady().then(async () => {
   await sleep(600);
   const twoCount = await runJs(win, `document.querySelectorAll('.pdf-page canvas').length`);
   if (twoCount !== 2) throw new Error('two page view failed: ' + twoCount);
+  const twoText = await runJs(win, `document.querySelector('.viewer-stage')?.innerText || ''`);
+  if (!/Chapter 3/.test(twoText) || !/Chapter 4/.test(twoText)) throw new Error('two page view missing both pages: ' + twoText);
   await writeShot(win, 'viewer-two.png');
   await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Continuous')||{}).click?.()`);
   await sleep(600);
