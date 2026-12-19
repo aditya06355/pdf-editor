@@ -236,8 +236,8 @@ app.whenReady().then(async () => {
   registerIpc();
 
   const win = new BrowserWindow({
-    width: 1280,
-    height: 900,
+    width: 1440,
+    height: 960,
     show: true,
     backgroundColor: '#f7faf8',
     webPreferences: {
@@ -272,6 +272,11 @@ app.whenReady().then(async () => {
     }
   }
   if (!ready) throw new Error('viewer did not render pages');
+  const openToolbar = await runJs(win, `document.querySelector('.viewer-toolbar')?.innerText || ''`);
+  console.log('open toolbar', openToolbar.replace(/\\s+/g, ' '));
+  for (const label of ['Save a copy', 'Save As', 'Attachments', 'Layers', 'Signatures', 'Continuous', 'Single page', 'Two page', 'Underline', 'Strikethrough', 'Sticky note', 'Draw', 'Text box', 'Properties']) {
+    if (!openToolbar.includes(label)) throw new Error('viewer open toolbar missing ' + label + ': ' + openToolbar);
+  }
   await writeShot(win, 'viewer-open.png');
 
   await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Next')||{}).click?.()`);
