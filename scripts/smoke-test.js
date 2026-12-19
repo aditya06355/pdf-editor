@@ -76,8 +76,65 @@ async function main() {
   console.log('watermark: ok');
 
   const numbered = path.join(outDir, 'numbered.pdf');
-  await tools.addPageNumbers(merged, numbered, { format: '{n}/{total}' });
+  await tools.addPageNumbers(merged, numbered, {
+    format: '{n} / {total}',
+    position: 'top-right',
+    fontSize: 14,
+  });
   console.log('page numbers: ok');
+
+  const splitsDir = path.join(outDir, 'splits');
+  const splitGroups = await tools.splitPdf(merged, 'splits', splitsDir, undefined, ['1-2', '2,5', '3-4']);
+  if (splitGroups.files.length !== 3) throw new Error('expected 3 split files');
+  const splitA = await PDFDocument.load(fs.readFileSync(splitGroups.files[0]));
+  const splitB = await PDFDocument.load(fs.readFileSync(splitGroups.files[1]));
+  if (splitA.getPageCount() !== 2 || splitB.getPageCount() !== 2) {
+    throw new Error('split groups page counts wrong');
+  }
+  console.log('multi-split: ok');
+
+  const outlined = path.join(outDir, 'with-outline.pdf');
+  const outlineDoc = await PDFDocument.create();
+  outlineDoc.addPage();
+  outlineDoc.catalog.set(
+    require('@cantoo/pdf-lib').PDFName.of('Outlines'),
+    outlineDoc.context.obj({ Type: 'Outlines', Count: 0 })
+  );
+  fs.writeFileSync(outlined, await outlineDoc.save());
+  const noBookmarks = path.join(outDir, 'no-bookmarks.pdf');
+  const bm = await tools.removeBookmarks(outlined, noBookmarks);
+  const bmDoc = await PDFDocument.load(fs.readFileSync(noBookmarks));
+  if (bmDoc.catalog.get(require('@cantoo/pdf-lib').PDFName.of('Outlines'))) {
+    throw new Error('bookmarks still present');
+  }
+  console.log('remove bookmarks:', bm.removed);
+
+  const attached = path.join(outDir, 'with-attach.pdf');
+  const attachDoc = await PDFDocument.create();
+  attachDoc.addPage();
+  await attachDoc.attach(Buffer.from('hello attachment'), 'note.txt');
+  fs.writeFileSync(attached, await attachDoc.save());
+  const noAttach = path.join(outDir, 'no-attachments.pdf');
+  const at = await tools.removeAttachments(attached, noAttach);
+  const atDoc = await PDFDocument.load(fs.readFileSync(noAttach));
+  if (atDoc.getAttachments().length !== 0) throw new Error('attachments still present');
+  console.log('remove attachments:', at.removed);
+
+  const mixedSize = path.join(outDir, 'mixed-size.pdf');
+  const mixedDoc = await PDFDocument.create();
+  mixedDoc.addPage([612, 792]);
+  mixedDoc.addPage([842, 595]);
+  mixedDoc.addPage([400, 400]);
+  fs.writeFileSync(mixedSize, await mixedDoc.save());
+  const wmMixed = path.join(outDir, 'wm-mixed.pdf');
+  await tools.watermarkPdf(mixedSize, wmMixed, 'CENTER', { opacity: 0.35, fontSize: 36 });
+  console.log('watermark mixed sizes: ok');
+
+  const previews = await tools.renderPagePreviews(merged, 0.25);
+  if (previews.length !== 5 || !previews[0].dataUrl.startsWith('data:image/png')) {
+    throw new Error('page previews failed');
+  }
+  console.log('page previews:', previews.length);
 
   const protectedPdf = path.join(outDir, 'protected.pdf');
   await tools.protectPdf(merged, protectedPdf, 'secret123');

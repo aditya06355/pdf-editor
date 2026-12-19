@@ -11,6 +11,13 @@ function ensureExt(outPath: string, ext: string) {
   }
 }
 
+async function loadPdfJs(): Promise<typeof import('pdfjs-dist/legacy/build/pdf.mjs')> {
+  const importer = new Function('specifier', 'return import(specifier)') as (
+    specifier: string
+  ) => Promise<typeof import('pdfjs-dist/legacy/build/pdf.mjs')>;
+  return importer('pdfjs-dist/legacy/build/pdf.mjs');
+}
+
 async function embedFont(doc: PDFDocument) {
   try {
     doc.registerFontkit(fontkit);
@@ -40,7 +47,7 @@ export async function pdfToDocx(filePath: string, outPath: string): Promise<{ ou
 export async function pdfToXlsx(filePath: string, outPath: string): Promise<{ outPath: string; rows: number }> {
   ensureExt(outPath, '.xlsx');
   const ExcelJS = require('exceljs');
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const pdfjs = await loadPdfJs();
   const data = new Uint8Array(fs.readFileSync(filePath));
   const pdf = await pdfjs.getDocument({ data, useSystemFonts: true, isEvalSupported: false }).promise;
   const workbook = new ExcelJS.Workbook();

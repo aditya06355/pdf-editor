@@ -318,6 +318,19 @@ async function main() {
     if (r.files.length !== 30) throw new Error(`expected 30, got ${r.files.length}`);
     return `${r.files.length} files`;
   });
+  await run('split', 'medium10 multiple overlapping splits', async () => {
+    const dir = o('split-multi');
+    const r = await tools.splitPdf(F.medium10, 'splits', dir, undefined, ['1-3', '3,5', '8-10,1']);
+    if (r.files.length !== 3) throw new Error(`expected 3 files, got ${r.files.length}`);
+    const { PDFDocument } = require('@cantoo/pdf-lib');
+    const counts = [];
+    for (const f of r.files) {
+      const d = await PDFDocument.load(fs.readFileSync(f));
+      counts.push(d.getPageCount());
+    }
+    if (counts.join(',') !== '3,2,4') throw new Error(`unexpected split counts ${counts.join(',')}`);
+    return `counts ${counts.join(',')}`;
+  });
 
   // --- Compress ---
   for (const key of ['small3', 'imgHeavy', 'large30', 'mixed']) {
@@ -441,6 +454,61 @@ async function main() {
       format: '{n}',
     });
     return 'ok';
+  });
+  await run('pageNumbers', 'small3 top-left 18pt', async () => {
+    await tools.addPageNumbers(F.small3, o('pn-top-left.pdf'), {
+      position: 'top-left',
+      format: '{n} / {total}',
+      fontSize: 18,
+    });
+    return 'ok';
+  });
+  await run('pageNumbers', 'small3 top-right Page n', async () => {
+    await tools.addPageNumbers(F.small3, o('pn-top-right.pdf'), {
+      position: 'top-right',
+      format: 'Page {n}',
+      fontSize: 16,
+    });
+    return 'ok';
+  });
+  await run('watermark', 'mixed page sizes', async () => {
+    const { PDFDocument } = require('@cantoo/pdf-lib');
+    const src = o('mixed-sizes.pdf');
+    const doc = await PDFDocument.create();
+    doc.addPage([612, 792]);
+    doc.addPage([842, 595]);
+    doc.addPage([400, 400]);
+    fs.writeFileSync(src, await doc.save());
+    await tools.watermarkPdf(src, o('wm-mixed-sizes.pdf'), 'CENTER', { opacity: 0.3, fontSize: 40 });
+    return 'letter+landscape+square';
+  });
+  await run('organize', 'page previews small3', async () => {
+    const shots = await tools.renderPagePreviews(F.small3, 0.25);
+    if (shots.length !== 3) throw new Error(`expected 3 previews, got ${shots.length}`);
+    if (!String(shots[0].dataUrl).startsWith('data:image/png')) throw new Error('preview not png');
+    return `${shots.length} previews`;
+  });
+  await run('removeBookmarks', 'small3 outlines', async () => {
+    const { PDFDocument, PDFName } = require('@cantoo/pdf-lib');
+    const src = o('with-bookmarks.pdf');
+    const doc = await PDFDocument.load(fs.readFileSync(F.small3));
+    doc.catalog.set(PDFName.of('Outlines'), doc.context.obj({ Type: 'Outlines', Count: 0 }));
+    fs.writeFileSync(src, await doc.save());
+    const r = await tools.removeBookmarks(src, o('no-bookmarks.pdf'));
+    const after = await PDFDocument.load(fs.readFileSync(o('no-bookmarks.pdf')));
+    if (after.catalog.get(PDFName.of('Outlines'))) throw new Error('outlines remain');
+    return `removed=${r.removed}`;
+  });
+  await run('removeAttachments', 'small3 attached file', async () => {
+    const { PDFDocument } = require('@cantoo/pdf-lib');
+    const src = o('with-attach.pdf');
+    const doc = await PDFDocument.load(fs.readFileSync(F.small3));
+    await doc.attach(Buffer.from('matrix attachment'), 'note.txt');
+    fs.writeFileSync(src, await doc.save());
+    const r = await tools.removeAttachments(src, o('no-attachments.pdf'));
+    const after = await PDFDocument.load(fs.readFileSync(o('no-attachments.pdf')));
+    if (after.getAttachments().length !== 0) throw new Error('attachments remain');
+    return `removed=${r.removed}`;
   });
 
   // --- Sign ---

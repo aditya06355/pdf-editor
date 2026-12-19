@@ -1,19 +1,22 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
-export type SplitMode = 'each' | 'ranges';
+export type SplitMode = 'each' | 'ranges' | 'splits';
 
 const api = {
   openFiles: (options?: { filters?: { name: string; extensions: string[] }[]; multi?: boolean }) =>
     ipcRenderer.invoke('dialog:openFiles', options ?? {}),
   openImages: () => ipcRenderer.invoke('dialog:openImages'),
-  saveFile: (defaultName: string, filters?: { name: string; extensions: string[] }[]) =>
-    ipcRenderer.invoke('dialog:saveFile', defaultName, filters),
+  saveFile: (
+    defaultName: string,
+    filters?: { name: string; extensions: string[] }[],
+    sourcePath?: string
+  ) => ipcRenderer.invoke('dialog:saveFile', defaultName, filters, sourcePath),
   saveDirectory: () => ipcRenderer.invoke('dialog:saveDirectory'),
   showItem: (filePath: string) => ipcRenderer.invoke('shell:showItem', filePath),
   getInfo: (filePath: string) => ipcRenderer.invoke('pdf:getInfo', filePath),
   merge: (paths: string[], outPath: string) => ipcRenderer.invoke('pdf:merge', paths, outPath),
-  split: (filePath: string, mode: SplitMode, outDir: string, ranges?: string) =>
-    ipcRenderer.invoke('pdf:split', filePath, mode, outDir, ranges),
+  split: (filePath: string, mode: SplitMode, outDir: string, ranges?: string, splits?: string[]) =>
+    ipcRenderer.invoke('pdf:split', filePath, mode, outDir, ranges, splits),
   compress: (filePath: string, outPath: string, quality: number) =>
     ipcRenderer.invoke('pdf:compress', filePath, outPath, quality),
   rotate: (filePath: string, outPath: string, degrees: number, pages: 'all' | number[]) =>
@@ -54,6 +57,12 @@ const api = {
   officeToPdf: (filePath: string, outPath: string) =>
     ipcRenderer.invoke('pdf:officeToPdf', filePath, outPath),
   openOffice: () => ipcRenderer.invoke('dialog:openOffice'),
+  removeBookmarks: (filePath: string, outPath: string) =>
+    ipcRenderer.invoke('pdf:removeBookmarks', filePath, outPath),
+  removeAttachments: (filePath: string, outPath: string) =>
+    ipcRenderer.invoke('pdf:removeAttachments', filePath, outPath),
+  pagePreviews: (filePath: string, scale?: number) =>
+    ipcRenderer.invoke('pdf:pagePreviews', filePath, scale),
 };
 
 contextBridge.exposeInMainWorld('pdfEditor', api);

@@ -1,9 +1,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
-import { PDFDocument, degrees, rgb, StandardFonts } from '@cantoo/pdf-lib';
+import { PDFDocument, degrees, rgb, StandardFonts, PDFName } from '@cantoo/pdf-lib';
+import * as os from 'os';
 
-export type SplitMode = 'each' | 'ranges';
+export type SplitMode = 'each' | 'ranges' | 'splits';
 
 export interface WatermarkOptions {
   opacity?: number;
@@ -14,7 +15,13 @@ export interface WatermarkOptions {
 
 export interface PageNumberOptions {
   format?: string;
-  position?: 'bottom-center' | 'bottom-right' | 'bottom-left' | 'top-center';
+  position?:
+    | 'bottom-center'
+    | 'bottom-right'
+    | 'bottom-left'
+    | 'top-center'
+    | 'top-left'
+    | 'top-right';
   start?: number;
   fontSize?: number;
 }
@@ -130,6 +137,25 @@ function ensureDir(dir: string) {
   fs.mkdirSync(dir, { recursive: true });
 }
 
+/** Electron's CommonJS main process cannot require() pdf.js ESM; keep a real import(). */
+async function loadPdfJs(): Promise<typeof import('pdfjs-dist/legacy/build/pdf.mjs')> {
+  const importer = new Function('specifier', 'return import(specifier)') as (
+    specifier: string
+  ) => Promise<typeof import('pdfjs-dist/legacy/build/pdf.mjs')>;
+  return importer('pdfjs-dist/legacy/build/pdf.mjs');
+}
+
+/** Embed a Windows TTF so stamped text rasterizes in pdf.js (Type1 Helvetica is flaky). */
+async function embedUiFont(doc: PDFDocument, bold = false) {
+  const fontkit = require('@pdf-lib/fontkit');
+  doc.registerFontkit(fontkit);
+  const file = bold ? 'C:\\Windows\\Fonts\\arialbd.ttf' : 'C:\\Windows\\Fonts\\arial.ttf';
+  if (fs.existsSync(file)) {
+    return doc.embedFont(fs.readFileSync(file));
+  }
+  return doc.embedFont(bold ? StandardFonts.HelveticaBold : StandardFonts.Helvetica);
+}
+
 async function loadPdf(filePath: string, password?: string, opts?: { allowEncrypted?: boolean }) {
   const bytes = fs.readFileSync(filePath);
   const allowEncrypted = opts?.allowEncrypted === true;
@@ -188,7 +214,8 @@ export async function splitPdf(
   filePath: string,
   mode: SplitMode,
   outDir: string,
-  ranges?: string
+  ranges?: string,
+  splits?: string[]
 ): Promise<{ files: string[] }> {
   ensureDir(outDir);
   const doc = await loadPdf(filePath);
@@ -201,6 +228,23 @@ export async function splitPdf(
       const [page] = await out.copyPages(doc, [i]);
       out.addPage(page);
       const outPath = path.join(outDir, `${base}-page-${i + 1}.pdf`);
+      fs.writeFileSync(outPath, await out.save());
+      files.push(outPath);
+    }
+  } else if (mode === 'splits') {
+    const specs = (splits || []).map((s) => s.trim()).filter(Boolean);
+    if (!specs.length) throw new Error('Add at least one split with page numbers or ranges.');
+    for (let s = 0; s < specs.length; s++) {
+      const indices = flattenSplitSpec(specs[s], doc.getPageCount());
+      if (!indices.length) {
+        throw new Error(
+          `Split ${s + 1} matched no pages for "${specs[s]}" (document has ${doc.getPageCount()} page(s)).`
+        );
+      }
+      const out = await PDFDocument.create();
+      const pages = await out.copyPages(doc, indices);
+      pages.forEach((p) => out.addPage(p));
+      const outPath = path.join(outDir, `${base}-split-${s + 1}.pdf`);
       fs.writeFileSync(outPath, await out.save());
       files.push(outPath);
     }
@@ -242,6 +286,28 @@ function parseRanges(input: string, pageCount: number): number[][] {
     }
   }
   return groups;
+}
+
+/** Flatten ranges/pages into one list (order preserved; duplicates allowed across splits). */
+function flattenSplitSpec(input: string, pageCount: number): number[] {
+  const indices: number[] = [];
+  for (const part of input.split(',').map((s) => s.trim()).filter(Boolean)) {
+    if (part.includes('-')) {
+      const [aRaw, bRaw] = part.split('-');
+      const a = parseInt(aRaw.trim(), 10);
+      const b = parseInt(bRaw.trim(), 10);
+      if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+      const start = Math.min(a, b);
+      const end = Math.max(a, b);
+      for (let i = start; i <= end; i++) {
+        if (i >= 1 && i <= pageCount) indices.push(i - 1);
+      }
+    } else {
+      const n = parseInt(part, 10);
+      if (n >= 1 && n <= pageCount) indices.push(n - 1);
+    }
+  }
+  return indices;
 }
 
 export async function compressPdf(
@@ -358,18 +424,33 @@ export async function watermarkPdf(
   opts: WatermarkOptions = {}
 ): Promise<{ outPath: string }> {
   const doc = await loadPdf(filePath);
-  const font = await doc.embedFont(StandardFonts.HelveticaBold);
+  const font = await embedUiFont(doc, true);
   const fontSize = opts.fontSize ?? 48;
   const opacity = opts.opacity ?? 0.25;
   const rotation = opts.rotation ?? -45;
   const color = opts.color ?? { r: 0.6, g: 0.6, b: 0.6 };
 
   for (const page of doc.getPages()) {
-    const { width, height } = page.getSize();
+    const box = page.getCropBox();
+    const width = box.width;
+    const height = box.height;
+    const originX = box.x;
+    const originY = box.y;
     const textWidth = font.widthOfTextAtSize(text, fontSize);
+    const textHeight = font.heightAtSize(fontSize);
+    const rad = (rotation * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    // Rotate around text origin; offset so the visual center lands on page center
+    const ox = textWidth / 2;
+    const oy = textHeight / 2;
+    const cx = originX + width / 2;
+    const cy = originY + height / 2;
+    const x = cx - (ox * cos - oy * sin);
+    const y = cy - (ox * sin + oy * cos);
     page.drawText(text, {
-      x: width / 2 - textWidth / 2,
-      y: height / 2,
+      x,
+      y,
       size: fontSize,
       font,
       color: rgb(color.r, color.g, color.b),
@@ -387,7 +468,7 @@ export async function addPageNumbers(
   opts: PageNumberOptions = {}
 ): Promise<{ outPath: string }> {
   const doc = await loadPdf(filePath);
-  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const font = await embedUiFont(doc, false);
   const fontSize = opts.fontSize ?? 12;
   const start = opts.start ?? 1;
   const position = opts.position ?? 'bottom-center';
@@ -395,24 +476,33 @@ export async function addPageNumbers(
   const total = doc.getPageCount();
 
   doc.getPages().forEach((page, i) => {
-    const { width, height } = page.getSize();
+    const box = page.getCropBox();
+    const width = box.width;
+    const height = box.height;
     const label = format.replace('{n}', String(start + i)).replace('{total}', String(total));
     const textWidth = font.widthOfTextAtSize(label, fontSize);
-    let x = (width - textWidth) / 2;
-    let y = 24;
+    const margin = 36;
+    let x = box.x + (width - textWidth) / 2;
+    let y = box.y + 24;
     if (position === 'bottom-right') {
-      x = width - textWidth - 36;
+      x = box.x + width - textWidth - margin;
     } else if (position === 'bottom-left') {
-      x = 36;
+      x = box.x + margin;
     } else if (position === 'top-center') {
-      y = height - 36;
+      y = box.y + height - margin;
+    } else if (position === 'top-left') {
+      x = box.x + margin;
+      y = box.y + height - margin;
+    } else if (position === 'top-right') {
+      x = box.x + width - textWidth - margin;
+      y = box.y + height - margin;
     }
     page.drawText(label, {
       x,
       y,
       size: fontSize,
       font,
-      color: rgb(0.2, 0.2, 0.2),
+      color: rgb(0, 0, 0),
     });
   });
 
@@ -689,7 +779,7 @@ export async function redactPdf(
   }
 
   if (keywords.length) {
-    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const pdfjs = await loadPdfJs();
     const data = new Uint8Array(fs.readFileSync(filePath));
     const pdf = await pdfjs.getDocument({ data, useSystemFonts: true, isEvalSupported: false }).promise;
     const lowers = keywords.map((k) => k.toLowerCase());
@@ -743,7 +833,7 @@ export async function pdfToImages(
 ): Promise<{ files: string[] }> {
   ensureDir(outDir);
   const { createCanvas } = require('@napi-rs/canvas') as typeof import('@napi-rs/canvas');
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const pdfjs = await loadPdfJs();
 
   const standardFontDataUrl = pathToFileURL(
     path.join(path.dirname(require.resolve('pdfjs-dist/package.json')), 'standard_fonts') + path.sep
@@ -800,4 +890,63 @@ export async function pdfToImages(
     files.push(outPath);
   }
   return { files };
+}
+
+export async function removeBookmarks(
+  filePath: string,
+  outPath: string
+): Promise<{ outPath: string; removed: boolean }> {
+  const doc = await loadPdf(filePath);
+  const outlines = doc.catalog.get(PDFName.of('Outlines'));
+  const had = Boolean(outlines);
+  if (outlines) doc.catalog.delete(PDFName.of('Outlines'));
+  try {
+    doc.catalog.delete(PDFName.of('PageMode'));
+  } catch {
+    /* optional */
+  }
+  fs.writeFileSync(outPath, await doc.save());
+  return { outPath, removed: had };
+}
+
+export async function removeAttachments(
+  filePath: string,
+  outPath: string
+): Promise<{ outPath: string; removed: number }> {
+  const doc = await loadPdf(filePath);
+  const attachments = doc.getAttachments();
+  for (const att of attachments) {
+    doc.detach(att.name);
+  }
+  try {
+    doc.catalog.delete(PDFName.of('AF'));
+  } catch {
+    /* optional */
+  }
+  const names = doc.catalog.lookup(PDFName.of('Names'));
+  if (names && typeof (names as any).delete === 'function') {
+    try {
+      (names as any).delete(PDFName.of('EmbeddedFiles'));
+    } catch {
+      /* optional */
+    }
+  }
+  fs.writeFileSync(outPath, await doc.save());
+  return { outPath, removed: attachments.length };
+}
+
+export async function renderPagePreviews(
+  filePath: string,
+  scale = 0.28
+): Promise<Array<{ page: number; dataUrl: string }>> {
+  const tmp = path.join(os.tmpdir(), `pdf-editor-preview-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  try {
+    const { files } = await pdfToImages(filePath, tmp, 'png', scale);
+    return files.map((f, i) => ({
+      page: i + 1,
+      dataUrl: `data:image/png;base64,${fs.readFileSync(f).toString('base64')}`,
+    }));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 }

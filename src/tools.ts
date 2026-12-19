@@ -22,7 +22,7 @@ export const TOOLS: ToolDef[] = [
   {
     id: 'split',
     name: 'Split PDF',
-    description: 'Split into single pages or custom ranges',
+    description: 'Split every page or into multiple page groups',
     category: 'Organize',
     status: 'ready',
     accent: '#348566',
@@ -46,10 +46,26 @@ export const TOOLS: ToolDef[] = [
   {
     id: 'organize',
     name: 'Organize pages',
-    description: 'Reorder or delete pages',
+    description: 'Preview, drag to reorder, or delete pages',
     category: 'Organize',
     status: 'ready',
     accent: '#27634c',
+  },
+  {
+    id: 'remove-bookmarks',
+    name: 'Remove bookmarks',
+    description: 'Strip the PDF outline/bookmarks',
+    category: 'Organize',
+    status: 'ready',
+    accent: '#245c46',
+  },
+  {
+    id: 'remove-attachments',
+    name: 'Remove attachments',
+    description: 'Delete files embedded in the PDF',
+    category: 'Organize',
+    status: 'ready',
+    accent: '#1f5440',
   },
   {
     id: 'pdf-to-images',

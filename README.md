@@ -6,7 +6,7 @@ Offline Windows desktop PDF editor with iLovePDF-style tools. Built with **Elect
 
 | Category | Tool | Status |
 |----------|------|--------|
-| Organize | Merge, Split, Compress, Rotate, Organize pages | Ready |
+| Organize | Merge, Split, Compress, Rotate, Organize pages, Remove bookmarks, Remove attachments | Ready |
 | Convert | PDF → JPG/PNG, JPG/PNG → PDF | Ready |
 | Convert | PDF ↔ Word/Excel/PPT | Ready (best-effort offline; see limits) |
 | Secure | Protect, Unlock, Watermark, Page numbers | Ready |
@@ -60,7 +60,7 @@ Then run `release\win-unpacked\PDF Editor.exe`.
 npm run smoke
 ```
 
-Creates sample PDFs under `smoke-output\` and exercises merge, split, rotate, watermark, page numbers, protect/unlock, images↔PDF.
+Creates sample PDFs under `smoke-output\` and exercises merge, split, rotate, watermark, page numbers, protect/unlock, images↔PDF, bookmarks, attachments, and page previews. Default save names use the original filename plus the feature, such as `invoice-merged.pdf`.
 
 ## Project layout
 

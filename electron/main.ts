@@ -56,13 +56,17 @@ ipcMain.handle('dialog:openImages', async () => {
   return result.canceled ? [] : result.filePaths;
 });
 
-ipcMain.handle('dialog:saveFile', async (_e, defaultName: string, filters?: Electron.FileFilter[]) => {
-  const result = await dialog.showSaveDialog({
-    defaultPath: defaultName,
-    filters: filters ?? [{ name: 'PDF', extensions: ['pdf'] }],
-  });
-  return result.canceled ? null : result.filePath;
-});
+ipcMain.handle(
+  'dialog:saveFile',
+  async (_e, defaultName: string, filters?: Electron.FileFilter[], sourcePath?: string) => {
+    const dir = sourcePath ? path.dirname(sourcePath) : undefined;
+    const result = await dialog.showSaveDialog({
+      defaultPath: dir ? path.join(dir, defaultName) : defaultName,
+      filters: filters ?? [{ name: 'PDF', extensions: ['pdf'] }],
+    });
+    return result.canceled ? null : result.filePath;
+  }
+);
 
 ipcMain.handle('dialog:saveDirectory', async () => {
   const result = await dialog.showOpenDialog({
@@ -80,8 +84,10 @@ ipcMain.handle('shell:showItem', async (_e, filePath: string) => {
 });
 
 ipcMain.handle('pdf:merge', async (_e, paths: string[], outPath: string) => pdfTools.mergePdfs(paths, outPath));
-ipcMain.handle('pdf:split', async (_e, filePath: string, mode: pdfTools.SplitMode, outDir: string, ranges?: string) =>
-  pdfTools.splitPdf(filePath, mode, outDir, ranges)
+ipcMain.handle(
+  'pdf:split',
+  async (_e, filePath: string, mode: pdfTools.SplitMode, outDir: string, ranges?: string, splits?: string[]) =>
+    pdfTools.splitPdf(filePath, mode, outDir, ranges, splits)
 );
 ipcMain.handle('pdf:compress', async (_e, filePath: string, outPath: string, quality: number) =>
   pdfTools.compressPdf(filePath, outPath, quality)
@@ -143,4 +149,13 @@ ipcMain.handle('dialog:openOffice', async () => {
   });
   return result.canceled ? [] : result.filePaths;
 });
+ipcMain.handle('pdf:removeBookmarks', async (_e, filePath: string, outPath: string) =>
+  pdfTools.removeBookmarks(filePath, outPath)
+);
+ipcMain.handle('pdf:removeAttachments', async (_e, filePath: string, outPath: string) =>
+  pdfTools.removeAttachments(filePath, outPath)
+);
+ipcMain.handle('pdf:pagePreviews', async (_e, filePath: string, scale?: number) =>
+  pdfTools.renderPagePreviews(filePath, scale)
+);
 ipcMain.handle('pdf:getInfo', async (_e, filePath: string) => pdfTools.getPdfInfo(filePath));

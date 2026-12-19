@@ -1,10 +1,34 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { ToolDef } from './tools';
 
 type Status = { kind: 'ok' | 'err' | 'info'; message: string } | null;
 
 function basename(p: string) {
   return p.replace(/\\/g, '/').split('/').pop() || p;
+}
+
+function fileStem(p: string) {
+  const name = basename(p);
+  const i = name.lastIndexOf('.');
+  return i > 0 ? name.slice(0, i) : name;
+}
+
+function defaultSaveName(
+  source: string | string[] | null | undefined,
+  feature: string,
+  ext = 'pdf'
+) {
+  const first = Array.isArray(source) ? source[0] : source;
+  if (!first) return `${feature}.${ext}`;
+  return `${fileStem(first)}-${feature}.${ext}`;
+}
+
+function moveItem<T>(list: T[], from: number, to: number): T[] {
+  if (to < 0 || to >= list.length || from === to) return list;
+  const next = [...list];
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item);
+  return next;
 }
 
 export function ToolWorkspace({ tool, onBack }: { tool: ToolDef; onBack: () => void }) {
@@ -46,6 +70,10 @@ function ReadyBody({ tool }: { tool: ToolDef }) {
       return <RotateTool />;
     case 'organize':
       return <OrganizeTool />;
+    case 'remove-bookmarks':
+      return <RemoveBookmarksTool />;
+    case 'remove-attachments':
+      return <RemoveAttachmentsTool />;
     case 'pdf-to-images':
       return <PdfToImagesTool />;
     case 'images-to-pdf':
@@ -99,10 +127,11 @@ function MergeTool() {
   const [files, setFiles] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<Status>(null);
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
 
   async function pick() {
     const paths = await window.pdfEditor.openFiles({ multi: true });
-    if (paths.length) setFiles(paths);
+    if (paths.length) setFiles((prev) => [...prev, ...paths]);
   }
 
   async function run() {
@@ -110,7 +139,7 @@ function MergeTool() {
       setStatus({ kind: 'err', message: 'Select at least two PDF files.' });
       return;
     }
-    const out = await window.pdfEditor.saveFile('merged.pdf');
+    const out = await window.pdfEditor.saveFile(defaultSaveName(files, 'merged'), undefined, files[0]);
     if (!out) return;
     setBusy(true);
     setStatus(null);
@@ -138,7 +167,54 @@ function MergeTool() {
           {busy ? 'Merging…' : 'Merge & save'}
         </button>
       </div>
-      <FileChips files={files} />
+      {files.length > 0 && (
+        <ol className="order-list">
+          {files.map((file, i) => (
+            <li
+              key={`${file}-${i}`}
+              className={`order-item${dragIndex === i ? ' dragging' : ''}`}
+              draggable
+              onDragStart={() => setDragIndex(i)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={() => {
+                if (dragIndex === null) return;
+                setFiles((prev) => moveItem(prev, dragIndex, i));
+                setDragIndex(null);
+              }}
+              onDragEnd={() => setDragIndex(null)}
+              onPointerDown={(e) => {
+                if ((e.target as HTMLElement).closest('button')) return;
+                setDragIndex(i);
+              }}
+              onPointerOver={() => {
+                if (dragIndex === null || dragIndex === i) return;
+                setFiles((prev) => moveItem(prev, dragIndex, i));
+                setDragIndex(i);
+              }}
+              onPointerUp={() => setDragIndex(null)}
+            >
+              <span className="order-num">{i + 1}</span>
+              <span className="order-name" title={file}>
+                {basename(file)}
+              </span>
+              <button type="button" onClick={() => setFiles((prev) => moveItem(prev, i, i - 1))} disabled={i === 0}>
+                ↑
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiles((prev) => moveItem(prev, i, i + 1))}
+                disabled={i === files.length - 1}
+              >
+                ↓
+              </button>
+              <button type="button" onClick={() => setFiles((prev) => prev.filter((_, idx) => idx !== i))}>
+                ✕
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+      <p className="desc">Drag a row or use the arrows to set merge order. Files merge top to bottom.</p>
       <StatusBox status={status} />
     </>
   );
@@ -146,8 +222,8 @@ function MergeTool() {
 
 function SplitTool() {
   const [file, setFile] = useState<string | null>(null);
-  const [mode, setMode] = useState<'each' | 'ranges'>('each');
-  const [ranges, setRanges] = useState('1-2,3');
+  const [mode, setMode] = useState<'each' | 'splits'>('splits');
+  const [splits, setSplits] = useState<string[]>(['1-2', '3']);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<Status>(null);
 
@@ -161,11 +237,15 @@ function SplitTool() {
       setStatus({ kind: 'err', message: 'Select a PDF first.' });
       return;
     }
+    if (mode === 'splits' && !splits.some((s) => s.trim())) {
+      setStatus({ kind: 'err', message: 'Add at least one split with pages or ranges.' });
+      return;
+    }
     const dir = await window.pdfEditor.saveDirectory();
     if (!dir) return;
     setBusy(true);
     try {
-      const result = await window.pdfEditor.split(file, mode, dir, ranges);
+      const result = await window.pdfEditor.split(file, mode, dir, undefined, splits);
       setStatus({
         kind: 'ok',
         message: `Created ${result.files.length} file(s) in ${dir}`,
@@ -188,16 +268,54 @@ function SplitTool() {
       <FileChips files={file ? [file] : []} />
       <div className="field">
         <label htmlFor="split-mode">Split mode</label>
-        <select id="split-mode" value={mode} onChange={(e) => setMode(e.target.value as 'each' | 'ranges')}>
+        <select
+          id="split-mode"
+          value={mode}
+          onChange={(e) => setMode(e.target.value as 'each' | 'splits')}
+        >
           <option value="each">Every page</option>
-          <option value="ranges">Custom ranges (e.g. 1-3,5)</option>
+          <option value="splits">Multiple splits</option>
         </select>
       </div>
-      {mode === 'ranges' && (
-        <div className="field">
-          <label htmlFor="ranges">Page ranges</label>
-          <input id="ranges" value={ranges} onChange={(e) => setRanges(e.target.value)} />
-        </div>
+      {mode === 'splits' && (
+        <>
+          <p className="desc">
+            Each split becomes one PDF. Use ranges like 1-3 and individual pages like 5. The same
+            page can appear in more than one split.
+          </p>
+          <ol className="order-list">
+            {splits.map((spec, i) => (
+              <li key={i} className="order-item">
+                <span className="order-num">{i + 1}</span>
+                <input
+                  className="split-input"
+                  value={spec}
+                  placeholder="e.g. 1-3,5,8"
+                  aria-label={`Split ${i + 1} pages`}
+                  onChange={(e) =>
+                    setSplits((prev) => prev.map((v, idx) => (idx === i ? e.target.value : v)))
+                  }
+                />
+                <button
+                  type="button"
+                  onClick={() => setSplits((prev) => prev.filter((_, idx) => idx !== i))}
+                  disabled={splits.length === 1}
+                >
+                  ✕
+                </button>
+              </li>
+            ))}
+          </ol>
+          <div className="row">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setSplits((prev) => [...prev, ''])}
+            >
+              Add split
+            </button>
+          </div>
+        </>
       )}
       <button type="button" className="btn btn-primary" disabled={busy} onClick={run}>
         {busy ? 'Splitting…' : 'Split & save'}
@@ -223,7 +341,7 @@ function CompressTool() {
       setStatus({ kind: 'err', message: 'Select a PDF first.' });
       return;
     }
-    const out = await window.pdfEditor.saveFile('compressed.pdf');
+    const out = await window.pdfEditor.saveFile(defaultSaveName(file, 'compressed'), undefined, file);
     if (!out) return;
     setBusy(true);
     try {
@@ -290,7 +408,7 @@ function RotateTool() {
       setStatus({ kind: 'err', message: 'Select a PDF first.' });
       return;
     }
-    const out = await window.pdfEditor.saveFile('rotated.pdf');
+    const out = await window.pdfEditor.saveFile(defaultSaveName(file, 'rotated'), undefined, file);
     if (!out) return;
     setBusy(true);
     try {
@@ -331,23 +449,27 @@ function RotateTool() {
 function OrganizeTool() {
   const [file, setFile] = useState<string | null>(null);
   const [order, setOrder] = useState<number[]>([]);
+  const [previews, setPreviews] = useState<Record<number, string>>({});
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<Status>(null);
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
 
   async function pick() {
     const paths = await window.pdfEditor.openFiles({ multi: false });
     if (!paths[0]) return;
     setFile(paths[0]);
-    const info = await window.pdfEditor.getInfo(paths[0]);
-    setOrder(Array.from({ length: info.pageCount }, (_, i) => i + 1));
-  }
-
-  function move(index: number, dir: -1 | 1) {
-    const next = [...order];
-    const j = index + dir;
-    if (j < 0 || j >= next.length) return;
-    [next[index], next[j]] = [next[j], next[index]];
-    setOrder(next);
+    setStatus({ kind: 'info', message: 'Loading page previews…' });
+    try {
+      const info = await window.pdfEditor.getInfo(paths[0]);
+      setOrder(Array.from({ length: info.pageCount }, (_, i) => i + 1));
+      const shots = await window.pdfEditor.pagePreviews(paths[0], 0.28);
+      const map: Record<number, string> = {};
+      for (const shot of shots) map[shot.page] = shot.dataUrl;
+      setPreviews(map);
+      setStatus(null);
+    } catch (e) {
+      setStatus({ kind: 'err', message: String(e) });
+    }
   }
 
   function remove(index: number) {
@@ -359,7 +481,7 @@ function OrganizeTool() {
       setStatus({ kind: 'err', message: 'Select a PDF and keep at least one page.' });
       return;
     }
-    const out = await window.pdfEditor.saveFile('organized.pdf');
+    const out = await window.pdfEditor.saveFile(defaultSaveName(file, 'organized'), undefined, file);
     if (!out) return;
     setBusy(true);
     try {
@@ -385,22 +507,50 @@ function OrganizeTool() {
       </div>
       <FileChips files={file ? [file] : []} />
       {order.length > 0 && (
-        <div className="page-list">
-          {order.map((page, i) => (
-            <div key={`${page}-${i}`} className="page-item">
-              <strong>p{page}</strong>
-              <button type="button" onClick={() => move(i, -1)} title="Move left">
-                ←
-              </button>
-              <button type="button" onClick={() => move(i, 1)} title="Move right">
-                →
-              </button>
-              <button type="button" onClick={() => remove(i)} title="Delete page">
-                ✕
-              </button>
-            </div>
-          ))}
-        </div>
+        <>
+          <p className="desc">
+            Drag previews to reorder. Original page number is on top; the new order number is at the
+            bottom.
+          </p>
+          <div className="preview-grid">
+            {order.map((page, i) => (
+              <div
+                key={`${page}-${i}`}
+                className={`preview-card${dragIndex === i ? ' dragging' : ''}`}
+                draggable
+                onDragStart={() => setDragIndex(i)}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={() => {
+                  if (dragIndex === null) return;
+                  setOrder((prev) => moveItem(prev, dragIndex, i));
+                  setDragIndex(null);
+                }}
+                onDragEnd={() => setDragIndex(null)}
+                onPointerDown={(e) => {
+                  if ((e.target as HTMLElement).closest('button')) return;
+                  setDragIndex(i);
+                }}
+                onPointerOver={() => {
+                  if (dragIndex === null || dragIndex === i) return;
+                  setOrder((prev) => moveItem(prev, dragIndex, i));
+                  setDragIndex(i);
+                }}
+                onPointerUp={() => setDragIndex(null)}
+              >
+                <div className="preview-orig">Page {page}</div>
+                {previews[page] ? (
+                  <img src={previews[page]} alt={`Original page ${page}`} />
+                ) : (
+                  <div className="preview-fallback">p{page}</div>
+                )}
+                <div className="preview-new">{i + 1}</div>
+                <button type="button" className="preview-del" onClick={() => remove(i)} title="Delete page">
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
+        </>
       )}
       <button type="button" className="btn btn-primary" disabled={busy} onClick={run}>
         {busy ? 'Saving…' : 'Save organized PDF'}
@@ -481,7 +631,7 @@ function ImagesToPdfTool() {
       setStatus({ kind: 'err', message: 'Select at least one image.' });
       return;
     }
-    const out = await window.pdfEditor.saveFile('from-images.pdf');
+    const out = await window.pdfEditor.saveFile(defaultSaveName(files, 'pdf'), undefined, files[0]);
     if (!out) return;
     setBusy(true);
     try {
@@ -530,7 +680,7 @@ function ProtectTool() {
       setStatus({ kind: 'err', message: 'Choose a PDF and enter a password.' });
       return;
     }
-    const out = await window.pdfEditor.saveFile('protected.pdf');
+    const out = await window.pdfEditor.saveFile(defaultSaveName(file, 'protected'), undefined, file);
     if (!out) return;
     setBusy(true);
     try {
@@ -586,7 +736,7 @@ function UnlockTool() {
       setStatus({ kind: 'err', message: 'Choose a PDF and enter its password.' });
       return;
     }
-    const out = await window.pdfEditor.saveFile('unlocked.pdf');
+    const out = await window.pdfEditor.saveFile(defaultSaveName(file, 'unlocked'), undefined, file);
     if (!out) return;
     setBusy(true);
     try {
@@ -643,7 +793,7 @@ function WatermarkTool() {
       setStatus({ kind: 'err', message: 'Choose a PDF and enter watermark text.' });
       return;
     }
-    const out = await window.pdfEditor.saveFile('watermarked.pdf');
+    const out = await window.pdfEditor.saveFile(defaultSaveName(file, 'watermarked'), undefined, file);
     if (!out) return;
     setBusy(true);
     try {
@@ -693,16 +843,21 @@ function PageNumbersTool() {
   const [file, setFile] = useState<string | null>(null);
   const [position, setPosition] = useState('bottom-center');
   const [format, setFormat] = useState('{n} / {total}');
+  const [fontSize, setFontSize] = useState(12);
+  const [pageCount, setPageCount] = useState(12);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<Status>(null);
 
-  useEffect(() => {
-    /* placeholder for future page preview */
-  }, []);
-
   async function pick() {
     const paths = await window.pdfEditor.openFiles({ multi: false });
-    if (paths[0]) setFile(paths[0]);
+    if (!paths[0]) return;
+    setFile(paths[0]);
+    try {
+      const info = await window.pdfEditor.getInfo(paths[0]);
+      setPageCount(info.pageCount || 1);
+    } catch {
+      setPageCount(1);
+    }
   }
 
   async function run() {
@@ -710,11 +865,16 @@ function PageNumbersTool() {
       setStatus({ kind: 'err', message: 'Select a PDF first.' });
       return;
     }
-    const out = await window.pdfEditor.saveFile('numbered.pdf');
+    const out = await window.pdfEditor.saveFile(defaultSaveName(file, 'numbered'), undefined, file);
     if (!out) return;
     setBusy(true);
     try {
-      const result = await window.pdfEditor.pageNumbers(file, out, { position, format, start: 1 });
+      const result = await window.pdfEditor.pageNumbers(file, out, {
+        position,
+        format,
+        start: 1,
+        fontSize,
+      });
       setStatus({ kind: 'ok', message: `Page numbers added.\n${result.outPath}` });
       window.pdfEditor.showItem(result.outPath);
     } catch (e) {
@@ -723,6 +883,10 @@ function PageNumbersTool() {
       setBusy(false);
     }
   }
+
+  const sampleTotal = pageCount || 12;
+  const sampleSlash = `1 / ${sampleTotal}`;
+  const samplePage = 'Page 1';
 
   return (
     <>
@@ -735,15 +899,42 @@ function PageNumbersTool() {
       <div className="field">
         <label htmlFor="pos">Position</label>
         <select id="pos" value={position} onChange={(e) => setPosition(e.target.value)}>
+          <option value="top-left">Top left</option>
+          <option value="top-center">Top center</option>
+          <option value="top-right">Top right</option>
+          <option value="bottom-left">Bottom left</option>
           <option value="bottom-center">Bottom center</option>
           <option value="bottom-right">Bottom right</option>
-          <option value="bottom-left">Bottom left</option>
-          <option value="top-center">Top center</option>
         </select>
       </div>
       <div className="field">
-        <label htmlFor="fmt-pn">Format ({'{n}'} = page, {'{total}'} = count)</label>
-        <input id="fmt-pn" value={format} onChange={(e) => setFormat(e.target.value)} />
+        <label htmlFor="fmt-pn">Number style</label>
+        <select id="fmt-pn" value={format} onChange={(e) => setFormat(e.target.value)}>
+          <option value="{n} / {total}">{sampleSlash}</option>
+          <option value="Page {n}">{samplePage}</option>
+        </select>
+      </div>
+      <div className="field">
+        <label htmlFor="pn-size">Font size</label>
+        <div className="stepper">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setFontSize((n) => Math.max(8, n - 1))}
+            aria-label="Decrease font size"
+          >
+            −
+          </button>
+          <span id="pn-size">{fontSize} pt</span>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setFontSize((n) => Math.min(48, n + 1))}
+            aria-label="Increase font size"
+          >
+            +
+          </button>
+        </div>
       </div>
       <button type="button" className="btn btn-primary" disabled={busy} onClick={run}>
         {busy ? 'Numbering…' : 'Add page numbers'}
@@ -787,7 +978,7 @@ function SignTool() {
       setStatus({ kind: 'err', message: 'Choose a signature image or enter typed text.' });
       return;
     }
-    const out = await window.pdfEditor.saveFile('signed.pdf');
+    const out = await window.pdfEditor.saveFile(defaultSaveName(file, 'signed'), undefined, file);
     if (!out) return;
     setBusy(true);
     try {
@@ -872,7 +1063,7 @@ function StampTool() {
       setStatus({ kind: 'err', message: 'Select a PDF first.' });
       return;
     }
-    const out = await window.pdfEditor.saveFile('stamped.pdf');
+    const out = await window.pdfEditor.saveFile(defaultSaveName(file, 'stamped'), undefined, file);
     if (!out) return;
     setBusy(true);
     try {
@@ -966,7 +1157,7 @@ function CropTool() {
       setStatus({ kind: 'err', message: 'Select a PDF first.' });
       return;
     }
-    const out = await window.pdfEditor.saveFile('cropped.pdf');
+    const out = await window.pdfEditor.saveFile(defaultSaveName(file, 'cropped'), undefined, file);
     if (!out) return;
     setBusy(true);
     try {
@@ -1035,7 +1226,7 @@ function RedactTool() {
       setStatus({ kind: 'err', message: 'Enter at least one keyword.' });
       return;
     }
-    const out = await window.pdfEditor.saveFile('redacted.pdf');
+    const out = await window.pdfEditor.saveFile(defaultSaveName(file, 'redacted'), undefined, file);
     if (!out) return;
     setBusy(true);
     try {
@@ -1094,7 +1285,8 @@ function PdfToOfficeTool() {
         : format === 'xlsx'
           ? [{ name: 'Excel', extensions: ['xlsx'] }]
           : [{ name: 'PowerPoint', extensions: ['pptx'] }];
-    const out = await window.pdfEditor.saveFile(`export.${format}`, filters);
+    const officeFeature = format === 'docx' ? 'word' : format === 'xlsx' ? 'excel' : 'ppt';
+    const out = await window.pdfEditor.saveFile(defaultSaveName(file, officeFeature, format), filters, file);
     if (!out) return;
     setBusy(true);
     try {
@@ -1154,7 +1346,7 @@ function OfficeToPdfTool() {
       setStatus({ kind: 'err', message: 'Select a DOCX, XLSX, or PPTX file.' });
       return;
     }
-    const out = await window.pdfEditor.saveFile('from-office.pdf');
+    const out = await window.pdfEditor.saveFile(defaultSaveName(file, 'pdf'), undefined, file);
     if (!out) return;
     setBusy(true);
     try {
@@ -1209,7 +1401,7 @@ function AnnotateTool() {
       setStatus({ kind: 'err', message: 'Choose a PDF and enter note text.' });
       return;
     }
-    const out = await window.pdfEditor.saveFile('annotated.pdf');
+    const out = await window.pdfEditor.saveFile(defaultSaveName(file, 'noted'), undefined, file);
     if (!out) return;
     setBusy(true);
     try {
@@ -1259,6 +1451,111 @@ function AnnotateTool() {
       </div>
       <button type="button" className="btn btn-primary" disabled={busy} onClick={run}>
         {busy ? 'Adding…' : 'Add note & save'}
+      </button>
+      <StatusBox status={status} />
+    </>
+  );
+}
+
+function RemoveBookmarksTool() {
+  const [file, setFile] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<Status>(null);
+
+  async function pick() {
+    const paths = await window.pdfEditor.openFiles({ multi: false });
+    if (paths[0]) setFile(paths[0]);
+  }
+
+  async function run() {
+    if (!file) {
+      setStatus({ kind: 'err', message: 'Select a PDF first.' });
+      return;
+    }
+    const out = await window.pdfEditor.saveFile(defaultSaveName(file, 'no-bookmarks'), undefined, file);
+    if (!out) return;
+    setBusy(true);
+    try {
+      const result = await window.pdfEditor.removeBookmarks(file, out);
+      setStatus({
+        kind: 'ok',
+        message: result.removed
+          ? `Bookmarks removed.\n${result.outPath}`
+          : `This PDF had no bookmarks. Saved a copy.\n${result.outPath}`,
+      });
+      window.pdfEditor.showItem(result.outPath);
+    } catch (e) {
+      setStatus({ kind: 'err', message: String(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="row">
+        <button type="button" className="btn btn-secondary" onClick={pick}>
+          Choose PDF
+        </button>
+      </div>
+      <FileChips files={file ? [file] : []} />
+      <button type="button" className="btn btn-primary" disabled={busy} onClick={run}>
+        {busy ? 'Removing…' : 'Remove bookmarks & save'}
+      </button>
+      <StatusBox status={status} />
+    </>
+  );
+}
+
+function RemoveAttachmentsTool() {
+  const [file, setFile] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<Status>(null);
+
+  async function pick() {
+    const paths = await window.pdfEditor.openFiles({ multi: false });
+    if (paths[0]) setFile(paths[0]);
+  }
+
+  async function run() {
+    if (!file) {
+      setStatus({ kind: 'err', message: 'Select a PDF first.' });
+      return;
+    }
+    const out = await window.pdfEditor.saveFile(
+      defaultSaveName(file, 'no-attachments'),
+      undefined,
+      file
+    );
+    if (!out) return;
+    setBusy(true);
+    try {
+      const result = await window.pdfEditor.removeAttachments(file, out);
+      setStatus({
+        kind: 'ok',
+        message:
+          result.removed > 0
+            ? `Removed ${result.removed} attachment(s).\n${result.outPath}`
+            : `This PDF had no attachments. Saved a copy.\n${result.outPath}`,
+      });
+      window.pdfEditor.showItem(result.outPath);
+    } catch (e) {
+      setStatus({ kind: 'err', message: String(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="row">
+        <button type="button" className="btn btn-secondary" onClick={pick}>
+          Choose PDF
+        </button>
+      </div>
+      <FileChips files={file ? [file] : []} />
+      <button type="button" className="btn btn-primary" disabled={busy} onClick={run}>
+        {busy ? 'Removing…' : 'Remove attachments & save'}
       </button>
       <StatusBox status={status} />
     </>
