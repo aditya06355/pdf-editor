@@ -76,8 +76,69 @@ async function main() {
   console.log('watermark: ok');
 
   const numbered = path.join(outDir, 'numbered.pdf');
-  await tools.addPageNumbers(merged, numbered, { format: '{n}/{total}' });
+  await tools.addPageNumbers(merged, numbered, {
+    format: '{n} / {total}',
+    position: 'top-right',
+    fontSize: 14,
+  });
   console.log('page numbers: ok');
+
+  const splitsDir = path.join(outDir, 'splits');
+  const splitGroups = await tools.splitPdf(merged, 'splits', splitsDir, undefined, ['1-2', '2,5', '3-4']);
+  if (splitGroups.files.length !== 3) throw new Error('expected 3 split files');
+  const splitA = await PDFDocument.load(fs.readFileSync(splitGroups.files[0]));
+  const splitB = await PDFDocument.load(fs.readFileSync(splitGroups.files[1]));
+  if (splitA.getPageCount() !== 2 || splitB.getPageCount() !== 2) {
+    throw new Error('split groups page counts wrong');
+  }
+  console.log('multi-split: ok');
+
+  const outlined = path.join(outDir, 'with-outline.pdf');
+  const outlineDoc = await PDFDocument.create();
+  outlineDoc.addPage();
+  outlineDoc.catalog.set(
+    require('@cantoo/pdf-lib').PDFName.of('Outlines'),
+    outlineDoc.context.obj({ Type: 'Outlines', Count: 0 })
+  );
+  fs.writeFileSync(outlined, await outlineDoc.save());
+  const noBookmarks = path.join(outDir, 'no-bookmarks.pdf');
+  const bm = await tools.removeBookmarks(outlined, noBookmarks);
+  const bmDoc = await PDFDocument.load(fs.readFileSync(noBookmarks));
+  if (bmDoc.catalog.get(require('@cantoo/pdf-lib').PDFName.of('Outlines'))) {
+    throw new Error('bookmarks still present');
+  }
+  console.log('remove bookmarks:', bm.removed);
+
+  const attached = path.join(outDir, 'with-attach.pdf');
+  const attachDoc = await PDFDocument.create();
+  attachDoc.addPage();
+  await attachDoc.attach(Buffer.from('hello attachment'), 'note.txt');
+  fs.writeFileSync(attached, await attachDoc.save());
+  const noAttach = path.join(outDir, 'no-attachments.pdf');
+  const at = await tools.removeAttachments(attached, noAttach);
+  const atDoc = await PDFDocument.load(fs.readFileSync(noAttach));
+  if (atDoc.getAttachments().length !== 0) throw new Error('attachments still present');
+  console.log('remove attachments:', at.removed);
+
+  const mixedSize = path.join(outDir, 'mixed-size.pdf');
+  const mixedDoc = await PDFDocument.create();
+  mixedDoc.addPage([612, 792]);
+  mixedDoc.addPage([842, 595]);
+  mixedDoc.addPage([400, 400]);
+  fs.writeFileSync(mixedSize, await mixedDoc.save());
+  const wmMixed = path.join(outDir, 'wm-mixed.pdf');
+  await tools.watermarkPdf(mixedSize, wmMixed, 'CENTER', { opacity: 0.35, fontSize: 36 });
+  console.log('watermark mixed sizes: ok');
+
+  const previews = await tools.renderPagePreviews(merged, 0.9);
+  if (previews.length !== 5 || !previews[0].dataUrl.startsWith('data:image/png')) {
+    throw new Error('page previews failed');
+  }
+  const previewPng = Buffer.from(previews[0].dataUrl.split(',')[1], 'base64');
+  if (previewPng.length < 4000) {
+    throw new Error(`page preview PNG too small (${previewPng.length} bytes); text likely missing`);
+  }
+  console.log('page previews:', previews.length, previewPng.length, 'bytes');
 
   const protectedPdf = path.join(outDir, 'protected.pdf');
   await tools.protectPdf(merged, protectedPdf, 'secret123');
@@ -101,6 +162,92 @@ async function main() {
   const imgOut = path.join(outDir, 'images');
   const imgResult = await tools.pdfToImages(merged, imgOut, 'png', 1.5);
   console.log('pdfToImages:', imgResult.files.length, 'files');
+
+  const signedText = path.join(outDir, 'signed-text.pdf');
+  await tools.signPdf(merged, signedText, {
+    text: 'Aditya Maheshwari',
+    pages: 'last',
+    position: 'bottom-right',
+  });
+  console.log('sign (text): ok');
+
+  const sigPng = 'C:\\Aditya\\signature Aditya.png';
+  if (fs.existsSync(sigPng)) {
+    const signedImg = path.join(outDir, 'signed-image.pdf');
+    await tools.signPdf(merged, signedImg, {
+      imagePath: sigPng,
+      pages: 'last',
+      position: 'bottom-right',
+      maxWidth: 160,
+    });
+    console.log('sign (image): ok');
+  } else {
+    console.log('sign (image): skipped (no signature PNG)');
+  }
+
+  const stamped = path.join(outDir, 'stamped.pdf');
+  await tools.stampPdf(merged, stamped, {
+    style: 'approved',
+    pages: 'all',
+    position: 'top-right',
+  });
+  console.log('stamp: ok');
+
+  const annotated = path.join(outDir, 'annotated.pdf');
+  await tools.annotateText(merged, annotated, {
+    text: 'Reviewed offline',
+    pages: 'all',
+    position: 'top-left',
+  });
+  console.log('annotate: ok');
+
+  const cropped = path.join(outDir, 'cropped.pdf');
+  await tools.cropPdf(merged, cropped, { margin: 36 });
+  console.log('crop: ok');
+
+  const redacted = path.join(outDir, 'redacted.pdf');
+  await tools.redactPdf(merged, redacted, { keywords: ['Document', 'smoke'] });
+  console.log('redact: ok');
+
+  const office = require('../dist-electron/office-tools.js');
+  await office.pdfToOffice(a, path.join(outDir, 'smoke.docx'), 'docx');
+  console.log('pdf→docx: ok');
+  await office.officeToPdf(path.join(outDir, 'smoke.docx'), path.join(outDir, 'from-docx.pdf'));
+  console.log('docx→pdf: ok');
+
+  // Visual proof: rasterize stamped + signed pages
+  const proofDir = path.join(outDir, 'proof');
+  await tools.pdfToImages(stamped, proofDir, 'png', 1.25);
+  console.log('proof images:', fs.readdirSync(proofDir).length);
+
+  const highlighted = path.join(outDir, 'highlighted.pdf');
+  const hi = await tools.addHighlights(merged, highlighted, [
+    { page: 1, x: 72, y: 640, width: 180, height: 18 },
+  ]);
+  if (hi.count !== 1) throw new Error('highlight save failed');
+  console.log('highlight: ok');
+
+  const viewerTools = require('../dist-electron/viewer-tools.js');
+  const edited = path.join(outDir, 'viewer-edited.pdf');
+  const savedEdits = await viewerTools.saveViewerEdits(
+    merged,
+    edited,
+    [
+      { kind: 'underline', page: 1, x: 72, y: 640, width: 160, height: 16 },
+      { kind: 'note', page: 1, x: 80, y: 600, width: 16, height: 16, text: 'Check totals' },
+    ],
+    []
+  );
+  if (savedEdits.markups !== 2) throw new Error('viewer markup save failed');
+  const props = await viewerTools.getDocumentProperties(merged);
+  if (props.pageCount !== 5) throw new Error('document properties failed');
+  const encryptedCopy = path.join(outDir, 'protected-viewer.pdf');
+  await tools.protectPdf(merged, encryptedCopy, 'secret123');
+  const lockedAtts = await viewerTools.listAttachments(encryptedCopy);
+  if (!Array.isArray(lockedAtts)) throw new Error('encrypted attachment list failed');
+  const lockedSigs = await viewerTools.listSignatureFields(encryptedCopy);
+  if (!Array.isArray(lockedSigs)) throw new Error('encrypted signature list failed');
+  console.log('viewer edits/properties: ok');
 
   const info = await tools.getPdfInfo(merged);
   console.log('info:', info);

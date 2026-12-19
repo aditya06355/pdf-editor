@@ -3,6 +3,9 @@ dist/
 dist-electron/
 release/
 smoke-output/
+viewer-shots-keep/
+matrix-fixtures/
+matrix-output/
 *.log
 .DS_Store
 Thumbs.db
@@ -10,6 +13,6 @@ Thumbs.db
 .env.*
 *.local
 .vite/
+public/cmaps/
+public/standard_fonts/
 out/
-
-smoke-output/

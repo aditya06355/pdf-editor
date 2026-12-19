@@ -8,11 +8,13 @@
   "private": true,
   "scripts": {
     "dev": "vite",
-    "build": "tsc -p tsconfig.node.json && vite build && tsc -p tsconfig.electron.json",
+    "build": "node scripts/copy-pdfjs-assets.js && tsc -p tsconfig.node.json && vite build && tsc -p tsconfig.electron.json",
     "start": "npm run build && electron .",
     "preview": "vite preview",
     "electron:dev": "tsc -p tsconfig.electron.json && concurrently -k \"vite\" \"wait-on http://localhost:5173 && cross-env ELECTRON_DEV=1 electron .\"",
     "smoke": "tsc -p tsconfig.electron.json && node scripts/smoke-test.js",
+    "matrix": "tsc -p tsconfig.electron.json && node scripts/matrix-test.js",
+    "viewer-test": "npm run build && electron scripts/viewer-test.js",
     "dist": "npm run build && electron-builder --win",
     "dist:dir": "npm run build && electron-builder --win --dir"
   },
@@ -22,10 +24,42 @@
     "directories": {
       "output": "release"
     },
+    "compression": "maximum",
+    "electronLanguages": [
+      "en-US"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "**/*.node"
+    ],
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
-      "package.json"
+      "package.json",
+      "!**/*.{map,md,markdown}",
+      "!**/*.d.ts",
+      "!**/*.d.mts",
+      "!**/*.d.cts",
+      "!node_modules/react/**/*",
+      "!node_modules/react-dom/**/*",
+      "!node_modules/scheduler/**/*",
+      "!node_modules/pdfjs-dist/build/**/*",
+      "!node_modules/pdfjs-dist/web/**/*",
+      "!node_modules/pdfjs-dist/types/**/*",
+      "!node_modules/pdfjs-dist/image_decoders/**/*",
+      "!node_modules/pdfjs-dist/legacy/web/**/*",
+      "!node_modules/pdfjs-dist/legacy/build/pdf.sandbox*",
+      "!node_modules/pdfjs-dist/legacy/build/pdf.min.mjs",
+      "!node_modules/pdfjs-dist/webpack.mjs",
+      "!node_modules/@cantoo/pdf-lib/dist/**/*",
+      "!node_modules/@cantoo/pdf-lib/es/**/*",
+      "!node_modules/@cantoo/pdf-lib/src/**/*",
+      "!node_modules/@cantoo/pdf-lib/ts3.4/**/*",
+      "!node_modules/docx/dist/*.mjs",
+      "!node_modules/docx/dist/*.iife.js",
+      "!node_modules/docx/dist/*.umd.cjs",
+      "!node_modules/exceljs/dist/**/*",
+      "!node_modules/**/{test,tests,__tests__,docs,example,examples,coverage}/**/*"
     ],
     "win": {
       "target": [
@@ -50,7 +84,13 @@
     "@cantoo/pdf-lib": "^2.2.4",
     "@napi-rs/canvas": "^0.1.65",
     "@pdf-lib/fontkit": "^1.1.1",
+    "docx": "^9.17.0",
+    "exceljs": "^4.4.0",
+    "jszip": "^3.10.2",
+    "mammoth": "^1.13.1",
+    "pdf-to-docx-browser": "^0.1.0",
     "pdfjs-dist": "^4.10.38",
+    "pptxgenjs": "^4.0.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

@@ -1,0 +1,395 @@
+.viewer {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-height: 520px;
+  background: #eef3f0;
+  overflow: hidden;
+}
+
+.viewer-rail {
+  width: 132px;
+  flex: 0 0 132px;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.28rem 0.32rem;
+  background: #fff;
+  border-right: 1px solid var(--line);
+}
+
+.viewer-rail .btn,
+.viewer-rail button.icon-btn,
+.viewer-rail .back-btn {
+  width: 100%;
+  flex: 0 0 auto;
+  padding: 0.12rem 0.28rem;
+  font-size: 0.66rem;
+  line-height: 1.15;
+  border-radius: 6px;
+}
+
+.viewer-zoom {
+  width: 48px;
+  flex: 0 0 48px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.55rem 0.25rem;
+  background: #fff;
+  border-left: 1px solid var(--line);
+}
+
+.viewer-zoom .icon-btn {
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  font-size: 1.05rem;
+}
+
+.viewer-zoom span {
+  font-size: 0.68rem;
+  color: var(--ink-muted);
+}
+
+.icon-btn {
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--ink);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.icon-btn.active {
+  background: rgba(47, 122, 91, 0.12);
+  border-color: rgba(47, 122, 91, 0.4);
+  color: #1f5c43;
+}
+
+.viewer-pagebox {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  font-size: 0.7rem;
+}
+
+.viewer-pagebox input {
+  width: 3.2rem;
+  padding: 0.12rem 0.28rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #f7faf8;
+  font-size: 0.66rem;
+}
+
+.viewer-find,
+.viewer-print,
+.viewer-place,
+.viewer-props {
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  margin-top: 0.35rem;
+}
+
+.viewer-find input,
+.viewer-print input,
+.viewer-place input {
+  width: 100%;
+  padding: 0.28rem 0.35rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 0.7rem;
+}
+
+.viewer-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.viewer-sidebar {
+  width: 210px;
+  overflow: auto;
+  background: #f7faf8;
+  border-right: 1px solid var(--line);
+  padding: 0.6rem;
+}
+
+.thumb {
+  display: block;
+  width: 100%;
+  margin-bottom: 0.55rem;
+  border: 2px solid transparent;
+  background: #fff;
+  border-radius: 8px;
+  padding: 0.25rem;
+  cursor: pointer;
+  text-align: center;
+}
+
+.thumb.active {
+  border-color: #2f7a5b;
+}
+
+.thumb img,
+.thumb canvas {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.thumb span {
+  display: block;
+  font-size: 0.75rem;
+  margin-top: 0.2rem;
+}
+
+.outline-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  padding: 0.28rem 0.2rem;
+  cursor: pointer;
+  font-size: 0.84rem;
+}
+
+.outline-item:hover {
+  color: #1f5c43;
+}
+
+.comment-item {
+  font-size: 0.8rem;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-muted);
+}
+
+.viewer-stage {
+  flex: 1;
+  overflow: auto;
+  padding: 1rem;
+  background: #dfe8e3;
+}
+
+.viewer-stage.two-page {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.viewer-stage.two-page .pdf-page {
+  margin: 0;
+}
+
+.viewer-empty {
+  margin: 3rem auto;
+  max-width: 28rem;
+  text-align: center;
+  color: var(--ink-muted);
+}
+
+.pdf-page {
+  --scale-factor: 1;
+  position: relative;
+  margin: 0 auto 1rem;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(26, 46, 38, 0.12);
+}
+
+.pdf-page canvas {
+  display: block;
+}
+
+.pdf-page .textLayer {
+  position: absolute;
+  text-align: initial;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 1;
+}
+
+.pdf-page.marking .textLayer,
+.pdf-page.marking .annotationLayer {
+  pointer-events: none;
+}
+
+.pdf-page .textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+
+.pdf-page .textLayer > :not(.markedContent),
+.pdf-page .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+}
+
+.pdf-page .textLayer .highlight {
+  margin: -1px;
+  padding: 1px;
+  background: rgba(255, 214, 10, 0.45);
+  color: transparent;
+  border-radius: 3px;
+}
+
+.pdf-page .textLayer ::selection {
+  background: rgba(47, 122, 91, 0.28);
+}
+
+.pdf-page .annotationLayer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform-origin: 0 0;
+  z-index: 2;
+}
+
+.pdf-page .annotationLayer input,
+.pdf-page .annotationLayer textarea,
+.pdf-page .annotationLayer select {
+  font: inherit;
+  width: 100%;
+  height: 100%;
+}
+
+.markup-highlight {
+  background: rgba(255, 214, 10, 0.38);
+}
+
+.markup-underline {
+  border-bottom: 2px solid #1f5c43;
+}
+
+.markup-strike {
+  background: linear-gradient(transparent 46%, #8b4a5a 46%, #8b4a5a 56%, transparent 56%);
+}
+
+.markup-note {
+  background: #ffe58a;
+  border: 1px solid #b08912;
+}
+
+.markup-textbox {
+  background: rgba(255, 255, 235, 0.92);
+  border: 1px solid #2f7a5b;
+  font-size: 0.75rem;
+  padding: 0.15rem;
+  overflow: hidden;
+}
+
+.markup-ink {
+  outline: 1px dashed rgba(31, 92, 67, 0.35);
+}
+
+.viewer-print,
+.viewer-props,
+.viewer-recent {
+  gap: 0.55rem;
+}
+
+.viewer-recent {
+  margin-top: 1rem;
+  text-align: left;
+}
+
+.viewer-props span,
+.viewer-print label,
+.viewer-place strong,
+.viewer-print strong,
+.viewer-props strong {
+  font-size: 0.68rem;
+}
+
+.pdf-page .annotationLayer section,
+.pdf-page .annotationLayer a {
+  position: absolute;
+  pointer-events: auto;
+  transform-origin: 0 0;
+}
+
+.viewer-place {
+  gap: 0.5rem;
+}
+
+.viewer-place input {
+  width: 100%;
+  padding: 0.28rem 0.35rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.pdf-page .annotationLayer img {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+@media print {
+  .topbar,
+  .viewer-rail,
+  .viewer-zoom,
+  .viewer-toolbar,
+  .viewer-sidebar,
+  .viewer-status {
+    display: none !important;
+  }
+
+  .app,
+  .main-viewer,
+  .viewer,
+  .viewer-body,
+  .viewer-stage {
+    display: block;
+    height: auto;
+    max-width: none;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    background: #fff;
+    overflow: visible;
+  }
+
+  .pdf-page {
+    box-shadow: none;
+    break-after: page;
+    margin: 0 auto;
+  }
+}
+
+.viewer-status {
+  padding: 0.35rem 0.75rem;
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+  background: #fff;
+  border-top: 1px solid var(--line);
+}
+
+.viewer-password {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: center;
+  margin-top: 0.8rem;
+}
+
+.topbar-actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
