@@ -1,8 +1,10 @@
-import { BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as pdfTools from './pdf-tools';
 import * as officeTools from './office-tools';
+import * as viewerTools from './viewer-tools';
+import { addRecentFile, clearRecentFiles, listRecentFiles } from './recent';
 
 export function registerIpc() {
   ipcMain.handle('dialog:openFiles', async (_e, options: { filters?: Electron.FileFilter[]; multi?: boolean }) => {
@@ -55,13 +57,41 @@ export function registerIpc() {
 
   ipcMain.handle('fs:readFile', async (_e, filePath: string) => fs.readFileSync(filePath));
 
-  ipcMain.handle('window:print', async (e) => {
-    const win = BrowserWindow.fromWebContents(e.sender);
-    if (!win) return false;
-    return await new Promise<boolean>((resolve) => {
-      win.webContents.print({ silent: false, printBackground: true }, (ok) => resolve(ok));
-    });
+  ipcMain.handle('fs:writeFile', async (_e, filePath: string, data: Uint8Array) => {
+    const buf = Buffer.from(data);
+    fs.writeFileSync(filePath, buf);
+    return { outPath: filePath, size: buf.length };
   });
+
+  ipcMain.handle('fs:writeTemp', async (_e, name: string, data: Uint8Array) => {
+    const safe = path.basename(name) || 'attachment';
+    const dest = path.join(app.getPath('temp'), 'pdf-editor-attachments', safe);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, Buffer.from(data));
+    return dest;
+  });
+
+  ipcMain.handle(
+    'window:print',
+    async (
+      e,
+      options?: { landscape?: boolean; printBackground?: boolean; pageRanges?: Array<{ from: number; to: number }> }
+    ) => {
+      const win = BrowserWindow.fromWebContents(e.sender);
+      if (!win) return false;
+      return await new Promise<boolean>((resolve) => {
+        win.webContents.print(
+          {
+            silent: false,
+            printBackground: options?.printBackground !== false,
+            landscape: !!options?.landscape,
+            pageRanges: options?.pageRanges,
+          },
+          (ok) => resolve(ok)
+        );
+      });
+    }
+  );
 
   ipcMain.handle('window:fullscreen', async (e, on?: boolean) => {
     const win = BrowserWindow.fromWebContents(e.sender);
@@ -74,6 +104,42 @@ export function registerIpc() {
   ipcMain.handle('shell:showItem', async (_e, filePath: string) => {
     shell.showItemInFolder(filePath);
   });
+
+  ipcMain.handle('shell:openPath', async (_e, filePath: string) => {
+    return shell.openPath(filePath);
+  });
+
+  ipcMain.handle('shell:openExternal', async (_e, url: string) => {
+    if (!/^(https?:|mailto:)/i.test(url)) return false;
+    await shell.openExternal(url);
+    return true;
+  });
+
+  ipcMain.handle('recent:list', async () => listRecentFiles());
+  ipcMain.handle('recent:add', async (_e, filePath: string) => addRecentFile(filePath));
+  ipcMain.handle('recent:clear', async () => clearRecentFiles());
+
+  ipcMain.handle('pdf:documentProperties', async (_e, filePath: string) =>
+    viewerTools.getDocumentProperties(filePath)
+  );
+  ipcMain.handle('pdf:listAttachments', async (_e, filePath: string) => viewerTools.listAttachments(filePath));
+  ipcMain.handle('pdf:saveAttachment', async (_e, filePath: string, name: string, outPath: string) =>
+    viewerTools.saveAttachment(filePath, name, outPath)
+  );
+  ipcMain.handle('pdf:copyPdf', async (_e, filePath: string, outPath: string) =>
+    viewerTools.copyPdf(filePath, outPath)
+  );
+  ipcMain.handle('pdf:listSignatures', async (_e, filePath: string) => viewerTools.listSignatureFields(filePath));
+  ipcMain.handle(
+    'pdf:saveViewerEdits',
+    async (
+      _e,
+      filePath: string,
+      outPath: string,
+      markups: viewerTools.ViewerMarkup[],
+      formValues: viewerTools.FormValue[]
+    ) => viewerTools.saveViewerEdits(filePath, outPath, markups, formValues)
+  );
 
   ipcMain.handle('pdf:merge', async (_e, paths: string[], outPath: string) => pdfTools.mergePdfs(paths, outPath));
   ipcMain.handle(

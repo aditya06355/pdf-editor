@@ -6,7 +6,7 @@ Offline Windows desktop PDF editor with iLovePDF-style tools. Built with **Elect
 
 | Category | Tool | Status |
 |----------|------|--------|
-| Viewer | Open/view PDFs, thumbnails, zoom, fit width/page, rotate view, page navigation, search, bookmarks, print, text select/copy, fullscreen, comments, highlights | Ready |
+| Viewer | Open/view PDFs, continuous/single/two-page view, thumbnails, zoom, fit, rotate, search, bookmarks, links, forms, comments, attachments, layers, signatures, properties, print options, save copy/Save As, recent files | Ready |
 | Organize | Merge, Split, Compress, Rotate, Organize pages, Remove bookmarks, Remove attachments | Ready |
 | Convert | PDF → JPG/PNG, JPG/PNG → PDF | Ready |
 | Convert | PDF ↔ Word/Excel/PPT | Ready (best-effort offline; see limits) |
@@ -70,7 +70,7 @@ npm run viewer-test
 ```text
 electron/           Main process, IPC, PDF and Office tools
 src/                React hub
-src/viewer/         Adobe-style offline PDF viewer
+src/viewer/         Adobe-style offline PDF viewer, sidebar, and page renderer
 src/tool-panels/    One panel per editing tool
 src/lib/            Shared filename helpers
 scripts/            Smoke, matrix, and viewer tests

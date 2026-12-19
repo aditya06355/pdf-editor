@@ -74,7 +74,7 @@
 }
 
 .viewer-sidebar {
-  width: 196px;
+  width: 210px;
   overflow: auto;
   background: #f7faf8;
   border-right: 1px solid var(--line);
@@ -140,6 +140,18 @@
   background: #dfe8e3;
 }
 
+.viewer-stage.two-page {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.viewer-stage.two-page .pdf-page {
+  margin: 0;
+}
+
 .viewer-empty {
   margin: 3rem auto;
   max-width: 28rem;
@@ -169,7 +181,12 @@
   text-size-adjust: none;
   forced-color-adjust: none;
   transform-origin: 0 0;
-  z-index: 0;
+  z-index: 1;
+}
+
+.pdf-page.marking .textLayer,
+.pdf-page.marking .annotationLayer {
+  pointer-events: none;
 }
 
 .pdf-page .textLayer :is(span, br) {
@@ -202,12 +219,78 @@
   inset: 0;
   pointer-events: none;
   transform-origin: 0 0;
+  z-index: 2;
 }
 
-.pdf-page .annotationLayer section {
+.pdf-page .annotationLayer input,
+.pdf-page .annotationLayer textarea,
+.pdf-page .annotationLayer select {
+  font: inherit;
+  width: 100%;
+  height: 100%;
+}
+
+.markup-highlight {
+  background: rgba(255, 214, 10, 0.38);
+}
+
+.markup-underline {
+  border-bottom: 2px solid #1f5c43;
+}
+
+.markup-strike {
+  background: linear-gradient(transparent 46%, #8b4a5a 46%, #8b4a5a 56%, transparent 56%);
+}
+
+.markup-note {
+  background: #ffe58a;
+  border: 1px solid #b08912;
+}
+
+.markup-textbox {
+  background: rgba(255, 255, 235, 0.92);
+  border: 1px solid #2f7a5b;
+  font-size: 0.75rem;
+  padding: 0.15rem;
+  overflow: hidden;
+}
+
+.markup-ink {
+  outline: 1px dashed rgba(31, 92, 67, 0.35);
+}
+
+.viewer-print,
+.viewer-props,
+.viewer-recent {
+  gap: 0.55rem;
+}
+
+.viewer-recent {
+  margin-top: 1rem;
+  text-align: left;
+}
+
+.viewer-props span,
+.viewer-print label {
+  font-size: 0.8rem;
+}
+
+.pdf-page .annotationLayer section,
+.pdf-page .annotationLayer a {
   position: absolute;
   pointer-events: auto;
   transform-origin: 0 0;
+}
+
+.viewer-place {
+  gap: 0.5rem;
+}
+
+.viewer-place input {
+  min-width: 16rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
 }
 
 .pdf-page .annotationLayer img {

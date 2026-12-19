@@ -227,6 +227,28 @@ async function main() {
   if (hi.count !== 1) throw new Error('highlight save failed');
   console.log('highlight: ok');
 
+  const viewerTools = require('../dist-electron/viewer-tools.js');
+  const edited = path.join(outDir, 'viewer-edited.pdf');
+  const savedEdits = await viewerTools.saveViewerEdits(
+    merged,
+    edited,
+    [
+      { kind: 'underline', page: 1, x: 72, y: 640, width: 160, height: 16 },
+      { kind: 'note', page: 1, x: 80, y: 600, width: 16, height: 16, text: 'Check totals' },
+    ],
+    []
+  );
+  if (savedEdits.markups !== 2) throw new Error('viewer markup save failed');
+  const props = await viewerTools.getDocumentProperties(merged);
+  if (props.pageCount !== 5) throw new Error('document properties failed');
+  const encryptedCopy = path.join(outDir, 'protected-viewer.pdf');
+  await tools.protectPdf(merged, encryptedCopy, 'secret123');
+  const lockedAtts = await viewerTools.listAttachments(encryptedCopy);
+  if (!Array.isArray(lockedAtts)) throw new Error('encrypted attachment list failed');
+  const lockedSigs = await viewerTools.listSignatureFields(encryptedCopy);
+  if (!Array.isArray(lockedSigs)) throw new Error('encrypted signature list failed');
+  console.log('viewer edits/properties: ok');
+
   const info = await tools.getPdfInfo(merged);
   console.log('info:', info);
 

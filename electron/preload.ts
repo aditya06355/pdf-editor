@@ -14,8 +14,35 @@ const api = {
   saveDirectory: () => ipcRenderer.invoke('dialog:saveDirectory'),
   showItem: (filePath: string) => ipcRenderer.invoke('shell:showItem', filePath),
   readFile: (filePath: string) => ipcRenderer.invoke('fs:readFile', filePath) as Promise<Uint8Array>,
-  print: () => ipcRenderer.invoke('window:print') as Promise<boolean>,
+  writeFile: (filePath: string, data: Uint8Array) =>
+    ipcRenderer.invoke('fs:writeFile', filePath, data) as Promise<{ outPath: string; size: number }>,
+  writeTemp: (name: string, data: Uint8Array) =>
+    ipcRenderer.invoke('fs:writeTemp', name, data) as Promise<string>,
+  openPath: (filePath: string) => ipcRenderer.invoke('shell:openPath', filePath) as Promise<string>,
+  print: (options?: {
+    landscape?: boolean;
+    printBackground?: boolean;
+    pageRanges?: Array<{ from: number; to: number }>;
+  }) => ipcRenderer.invoke('window:print', options) as Promise<boolean>,
   setFullScreen: (on?: boolean) => ipcRenderer.invoke('window:fullscreen', on) as Promise<boolean>,
+  openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url) as Promise<boolean>,
+  listRecent: () => ipcRenderer.invoke('recent:list') as Promise<string[]>,
+  addRecent: (filePath: string) => ipcRenderer.invoke('recent:add', filePath) as Promise<string[]>,
+  clearRecent: () => ipcRenderer.invoke('recent:clear') as Promise<string[]>,
+  documentProperties: (filePath: string) => ipcRenderer.invoke('pdf:documentProperties', filePath),
+  listAttachments: (filePath: string) =>
+    ipcRenderer.invoke('pdf:listAttachments', filePath) as Promise<Array<{ name: string; size: number }>>,
+  saveAttachment: (filePath: string, name: string, outPath: string) =>
+    ipcRenderer.invoke('pdf:saveAttachment', filePath, name, outPath),
+  copyPdf: (filePath: string, outPath: string) => ipcRenderer.invoke('pdf:copyPdf', filePath, outPath),
+  listSignatures: (filePath: string) =>
+    ipcRenderer.invoke('pdf:listSignatures', filePath) as Promise<Array<{ name: string; page: number | null }>>,
+  saveViewerEdits: (
+    filePath: string,
+    outPath: string,
+    markups: Array<Record<string, unknown>>,
+    formValues: Array<{ name: string; value: string | boolean }>
+  ) => ipcRenderer.invoke('pdf:saveViewerEdits', filePath, outPath, markups, formValues),
   getInfo: (filePath: string) => ipcRenderer.invoke('pdf:getInfo', filePath),
   merge: (paths: string[], outPath: string) => ipcRenderer.invoke('pdf:merge', paths, outPath),
   split: (filePath: string, mode: SplitMode, outDir: string, ranges?: string, splits?: string[]) =>

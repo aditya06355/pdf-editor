@@ -17,7 +17,7 @@ const fixtureDir = path.join(__dirname, '..', 'smoke-output', 'viewer-fixtures')
 setTimeout(() => {
   console.error('viewer-test timed out');
   app.exit(1);
-}, 180000);
+}, 240000);
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -97,21 +97,124 @@ async function makeFixture(filePath) {
     Open: false,
   });
   doc.context.assign(annotRef, annot);
-  pages[0].node.set(PDFName.of('Annots'), doc.context.obj([annotRef]));
+  const linkRef = doc.context.nextRef();
+  const link = doc.context.obj({
+    Type: 'Annot',
+    Subtype: 'Link',
+    Rect: [56, 640, 280, 662],
+    Dest: [pages[2].ref, 'XYZ', null, null, null],
+    Border: [0, 0, 0],
+  });
+  doc.context.assign(linkRef, link);
+  const extRef = doc.context.nextRef();
+  const ext = doc.context.obj({
+    Type: 'Annot',
+    Subtype: 'Link',
+    Rect: [56, 610, 220, 630],
+    Border: [0, 0, 0],
+  });
+  ext.set(
+    PDFName.of('A'),
+    doc.context.obj({
+      Type: 'Action',
+      S: 'URI',
+      URI: PDFString.of('https://example.com/invoice'),
+    })
+  );
+  doc.context.assign(extRef, ext);
+  pages[0].node.set(PDFName.of('Annots'), doc.context.obj([annotRef, linkRef, extRef]));
+  const form = doc.getForm();
+  const field = form.createTextField('invoice.number');
+  field.setText('INV-100');
+  field.addToPage(pages[0], { x: 56, y: 560, width: 180, height: 22 });
+  await doc.attach(Buffer.from('offline attachment'), 'note.txt');
+  doc.setTitle('Viewer sample');
+  doc.setAuthor('Aditya Maheshwari');
+  const sigRef = doc.context.nextRef();
+  const sig = doc.context.obj({
+    Type: 'Annot',
+    Subtype: 'Widget',
+    FT: 'Sig',
+    T: PDFString.of('ApprovalSignature'),
+    Rect: [360, 72, 540, 120],
+    F: 4,
+    P: pages[0].ref,
+  });
+  doc.context.assign(sigRef, sig);
+  const annots = pages[0].node.lookup(PDFName.of('Annots'));
+  annots.push(sigRef);
+  const acro = doc.catalog.lookup(PDFName.of('AcroForm')) || doc.context.obj({ Fields: [] });
+  const fields = acro.lookup(PDFName.of('Fields'));
+  if (fields && typeof fields.push === 'function') fields.push(sigRef);
+  else acro.set(PDFName.of('Fields'), doc.context.obj([sigRef]));
+  doc.catalog.set(PDFName.of('AcroForm'), acro);
+  const ocgRef = doc.context.nextRef();
+  doc.context.assign(
+    ocgRef,
+    doc.context.obj({
+      Type: 'OCG',
+      Name: PDFString.of('Notes layer'),
+    })
+  );
+  doc.catalog.set(
+    PDFName.of('OCProperties'),
+    doc.context.obj({
+      OCGs: [ocgRef],
+      D: { Order: [ocgRef], ON: [ocgRef] },
+    })
+  );
   fs.writeFileSync(filePath, await doc.save());
 }
 
-const ipcState = { openPath: '', print: 0, fullscreen: 0 };
+const ipcState = { openPath: '', print: 0, fullscreen: 0, recent: [], external: '', opened: '' };
+const viewerTools = require('../dist-electron/viewer-tools');
 
 function registerIpc() {
   ipcMain.handle('dialog:openFiles', async () => [ipcState.openPath]);
   ipcMain.handle('dialog:saveFile', async (_e, defaultName) => path.join(fixtureDir, defaultName));
   ipcMain.handle('fs:readFile', async (_e, filePath) => fs.readFileSync(filePath));
+  ipcMain.handle('fs:writeFile', async (_e, filePath, data) => {
+    fs.writeFileSync(filePath, Buffer.from(data));
+    return { outPath: filePath, size: Buffer.from(data).length };
+  });
+  ipcMain.handle('fs:writeTemp', async (_e, name, data) => {
+    const dest = path.join(fixtureDir, 'opened-' + name);
+    fs.writeFileSync(dest, Buffer.from(data));
+    ipcState.opened = dest;
+    return dest;
+  });
+  ipcMain.handle('shell:openPath', async (_e, filePath) => {
+    ipcState.opened = filePath;
+    return '';
+  });
   ipcMain.handle('pdf:getInfo', async (_e, filePath) => pdfTools.getPdfInfo(filePath));
   ipcMain.handle('pdf:addHighlights', async (_e, filePath, outPath, highlights) =>
     pdfTools.addHighlights(filePath, outPath, highlights)
   );
+  ipcMain.handle('pdf:documentProperties', async (_e, filePath) => viewerTools.getDocumentProperties(filePath));
+  ipcMain.handle('pdf:listAttachments', async (_e, filePath) => viewerTools.listAttachments(filePath));
+  ipcMain.handle('pdf:saveAttachment', async (_e, filePath, name, outPath) =>
+    viewerTools.saveAttachment(filePath, name, outPath)
+  );
+  ipcMain.handle('pdf:copyPdf', async (_e, filePath, outPath) => viewerTools.copyPdf(filePath, outPath));
+  ipcMain.handle('pdf:listSignatures', async (_e, filePath) => viewerTools.listSignatureFields(filePath));
+  ipcMain.handle('pdf:saveViewerEdits', async (_e, filePath, outPath, markups, formValues) =>
+    viewerTools.saveViewerEdits(filePath, outPath, markups, formValues)
+  );
+  ipcMain.handle('recent:list', async () => ipcState.recent);
+  ipcMain.handle('recent:add', async (_e, filePath) => {
+    ipcState.recent = [filePath, ...ipcState.recent.filter((p) => p !== filePath)];
+    return ipcState.recent;
+  });
+  ipcMain.handle('recent:clear', async () => {
+    ipcState.recent = [];
+    return [];
+  });
   ipcMain.handle('shell:showItem', async () => undefined);
+  ipcMain.handle('shell:openExternal', async (_e, url) => {
+    ipcState.external = url;
+    return true;
+  });
   ipcMain.handle('window:print', async () => {
     ipcState.print += 1;
     return true;
@@ -240,6 +343,7 @@ app.whenReady().then(async () => {
   const commentsText = await runJs(win, `document.querySelector('.viewer-sidebar')?.innerText || ''`);
   console.log('comments', commentsText);
   if (!/Review this invoice/.test(commentsText)) throw new Error('comments missing: ' + commentsText);
+  if (/Widget/.test(commentsText)) throw new Error('comments listed form widgets: ' + commentsText);
   await writeShot(win, 'viewer-comments.png');
 
   const selected = await runJs(
@@ -260,7 +364,144 @@ app.whenReady().then(async () => {
   }
   await writeShot(win, 'viewer-highlight.png');
 
+  await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Single page')||{}).click?.()`);
+  await sleep(500);
+  const singleCount = await runJs(win, `document.querySelectorAll('.pdf-page canvas').length`);
+  if (singleCount !== 1) throw new Error('single page view failed: ' + singleCount);
+  await writeShot(win, 'viewer-single.png');
+  await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Two page')||{}).click?.()`);
+  await sleep(600);
+  const twoCount = await runJs(win, `document.querySelectorAll('.pdf-page canvas').length`);
+  if (twoCount !== 2) throw new Error('two page view failed: ' + twoCount);
+  await writeShot(win, 'viewer-two.png');
+  await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Continuous')||{}).click?.()`);
+  await sleep(600);
+  await runJs(win, `(() => { const i=document.querySelector('.viewer-pagebox input'); if(!i) return; const proto=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value'); proto.set.call(i,'1'); i.dispatchEvent(new Event('change',{bubbles:true})); })()`);
+  await sleep(400);
+
+  const links = await runJs(win, `document.querySelectorAll('.annotationLayer a').length`);
+  console.log('links', links);
+  if (links < 2) throw new Error('clickable links missing: ' + links);
+  await runJs(win, `document.querySelectorAll('.annotationLayer a')[0].click()`);
+  await sleep(400);
+  const pageAfterLink = await runJs(win, `document.querySelector('.viewer-pagebox input')?.value`);
+  if (String(pageAfterLink) !== '3') throw new Error('internal link did not jump: ' + pageAfterLink);
+  await runJs(win, `(() => { const i=document.querySelector('.viewer-pagebox input'); const proto=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value'); proto.set.call(i,'1'); i.dispatchEvent(new Event('change',{bubbles:true})); })()`);
+  await sleep(400);
+  await runJs(win, `document.querySelectorAll('.annotationLayer a')[1]?.click()`);
+  await sleep(300);
+  if (!/example\.com/.test(ipcState.external)) throw new Error('external link was not opened: ' + ipcState.external);
+
+  const formField = await runJs(win, `!!document.querySelector('.annotationLayer input, .annotationLayer textarea')`);
+  if (!formField) throw new Error('fillable form field missing');
+  const filled = await runJs(
+    win,
+    `(() => { const i=document.querySelector('.annotationLayer input'); if(!i) return ''; const proto=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value'); proto.set.call(i,'INV-200'); i.dispatchEvent(new Event('input',{bubbles:true})); i.dispatchEvent(new Event('change',{bubbles:true})); return i.name + '=' + i.value; })()`
+  );
+  console.log('form field', filled);
+  if (!/INV-200/.test(filled)) throw new Error('could not fill form field: ' + filled);
+  await writeShot(win, 'viewer-forms.png');
+
+  const selectedAgain = await runJs(
+    win,
+    `(() => { const span=[...document.querySelectorAll('.textLayer span')].find(s=>/invoice/i.test(s.textContent||'')); if(!span) return ''; const range=document.createRange(); range.selectNodeContents(span); const sel=window.getSelection(); sel.removeAllRanges(); sel.addRange(range); return sel.toString(); })()`
+  );
+  if (!/invoice/i.test(selectedAgain)) throw new Error('underline selection failed');
+  await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Underline')||{}).click?.()`);
+  await sleep(200);
+  await runJs(
+    win,
+    `(() => { const span=[...document.querySelectorAll('.textLayer span')].find(s=>/invoice/i.test(s.textContent||'')); const range=document.createRange(); range.selectNodeContents(span); const sel=window.getSelection(); sel.removeAllRanges(); sel.addRange(range); })()`
+  );
+  await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Strikethrough')||{}).click?.()`);
+  await sleep(200);
+  await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Sticky note')||{}).click?.()`);
+  await sleep(150);
+  await runJs(
+    win,
+    `(() => { const page=document.querySelector('.pdf-page'); const r=page.getBoundingClientRect(); page.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,clientX:r.left+80,clientY:r.top+120})); })()`
+  );
+  await sleep(200);
+  await runJs(
+    win,
+    `(() => { const i=document.querySelector('[aria-label="Sticky note text"]'); if(!i) return false; const proto=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value'); proto.set.call(i,'Call vendor'); i.dispatchEvent(new Event('input',{bubbles:true})); [...document.querySelectorAll('.viewer-place button')].find(b=>b.textContent.trim()==='Add')?.click(); return true; })()`
+  );
+  await sleep(200);
+  await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Text box')||{}).click?.()`);
+  await sleep(150);
+  await runJs(
+    win,
+    `(() => { const page=document.querySelector('.pdf-page'); const r=page.getBoundingClientRect(); page.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,clientX:r.left+90,clientY:r.top+180})); })()`
+  );
+  await sleep(200);
+  await runJs(
+    win,
+    `(() => { const i=document.querySelector('[aria-label="Text box text"]'); if(!i) return false; const proto=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value'); proto.set.call(i,'Paid'); i.dispatchEvent(new Event('input',{bubbles:true})); [...document.querySelectorAll('.viewer-place button')].find(b=>b.textContent.trim()==='Add')?.click(); return true; })()`
+  );
+  await sleep(200);
+  await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Draw')||{}).click?.()`);
+  await sleep(150);
+  await runJs(
+    win,
+    `(() => { const page=document.querySelector('.pdf-page'); const r=page.getBoundingClientRect(); page.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,clientX:r.left+40,clientY:r.top+220,pointerId:1})); page.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:r.left+120,clientY:r.top+240,pointerId:1})); page.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,clientX:r.left+120,clientY:r.top+240,pointerId:1})); })()`
+  );
+  await sleep(200);
+  const markupCount = await runJs(win, `document.querySelectorAll('.markup').length`);
+  console.log('markups', markupCount);
+  if (markupCount < 3) throw new Error('comment tools did not add markups: ' + markupCount);
+  await writeShot(win, 'viewer-markup.png');
+
+  await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Save As')||{}).click?.()`);
+  await sleep(700);
+  const savedAs = path.join(fixtureDir, 'viewer-sample-edited.pdf');
+  if (!fs.existsSync(savedAs) || fs.statSync(savedAs).size < 500) throw new Error('Save As failed');
+  const savedDoc = await PDFDocument.load(fs.readFileSync(savedAs));
+  const savedValue = savedDoc.getForm().getTextField('invoice.number').getText();
+  if (savedValue !== 'INV-200') throw new Error('Save As did not keep the filled form: ' + savedValue);
+
+  await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Attachments')||{}).click?.()`);
+  await sleep(300);
+  const attachText = await runJs(win, `document.querySelector('.viewer-sidebar')?.innerText || ''`);
+  if (!/note\.txt/.test(attachText)) throw new Error('attachments panel missing: ' + attachText);
+  await writeShot(win, 'viewer-attachments.png');
+  await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='View attachment')||{}).click?.()`);
+  await sleep(300);
+  await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Save attachment')||{}).click?.()`);
+  await sleep(300);
+  if (!fs.existsSync(path.join(fixtureDir, 'note.txt'))) throw new Error('save attachment failed');
+
+  await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Layers')||{}).click?.()`);
+  await sleep(250);
+  const layerText = await runJs(win, `document.querySelector('.viewer-sidebar')?.innerText || ''`);
+  console.log('layers', layerText);
+  if (!/Notes layer/.test(layerText)) throw new Error('layers panel missing: ' + layerText);
+  await writeShot(win, 'viewer-layers.png');
+  await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Signatures')||{}).click?.()`);
+  await sleep(200);
+  const sigText = await runJs(win, `document.querySelector('.viewer-sidebar')?.innerText || ''`);
+  console.log('signatures', sigText);
+  if (!/ApprovalSignature/.test(sigText)) throw new Error('signature panel missing fields: ' + sigText);
+  await writeShot(win, 'viewer-signatures.png');
+
+  await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Properties')||{}).click?.()`);
+  await sleep(400);
+  const propsText = await runJs(win, `document.querySelector('.viewer-props')?.innerText || ''`);
+  if (!/Viewer sample/.test(propsText) || !/Aditya/.test(propsText)) {
+    throw new Error('document properties missing: ' + propsText);
+  }
+  await writeShot(win, 'viewer-properties.png');
+
+  await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Save a copy')||{}).click?.()`);
+  await sleep(500);
+  const copied = path.join(fixtureDir, 'viewer-sample-copy.pdf');
+  if (!fs.existsSync(copied)) throw new Error('save a copy failed');
+
   await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Print')||{}).click?.()`);
+  await sleep(200);
+  const printOptions = await runJs(win, `document.querySelector('.viewer-print')?.innerText || ''`);
+  if (!/Print options/.test(printOptions)) throw new Error('print options missing');
+  await writeShot(win, 'viewer-print.png');
+  await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Print now')||{}).click?.()`);
   await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Full screen')||{}).click?.()`);
   await sleep(200);
   if (ipcState.print < 1 || ipcState.fullscreen < 1) {
@@ -302,6 +543,14 @@ app.whenReady().then(async () => {
   const tileCount = await runJs(win, `document.querySelectorAll('.tool-tile').length`);
   console.log('tool tiles after viewer', tileCount, toolsStillThere);
   if (tileCount < 19) throw new Error('existing tools missing from hub: ' + tileCount);
+  await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.includes('Open PDF viewer'))||{}).click?.()`);
+  await sleep(400);
+  const recentText = await runJs(win, `document.querySelector('.viewer-recent')?.innerText || document.body.innerText`);
+  console.log('recent', recentText);
+  if (!/Recent files/.test(recentText) || !/viewer-sample/.test(recentText)) {
+    throw new Error('recent files missing: ' + recentText);
+  }
+  await writeShot(win, 'viewer-recent.png');
 
   console.log('VIEWER TEST OK');
   app.quit();

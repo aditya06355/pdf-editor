@@ -1,19 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { basename, defaultSaveName } from '../lib/paths';
-import { OutlineList } from './OutlineList';
+import { normalizeAttachments } from './attachments';
+import { asBytes } from './bytes';
+import { collectFormValues } from './forms';
+import { selectionMarkups } from './markup';
 import { PdfPage } from './PdfPage';
-import { destToPage, pdfjsLib, viewerAssetUrl, type OutlineNode } from './pdfjs';
-import type { CommentItem, FitMode, HighlightMark, Sidebar } from './types';
+import { pdfjsLib, viewerAssetUrl, type OutlineNode } from './pdfjs';
+import type {
+  AttachmentItem,
+  CommentItem,
+  CommentTool,
+  FitMode,
+  LayerItem,
+  Markup,
+  Sidebar,
+  SignatureItem,
+  ViewMode,
+} from './types';
+import { ViewerSidebar } from './ViewerSidebar';
 import './viewer.css';
-
-function asBytes(data: Uint8Array | ArrayBuffer | { data?: number[] }) {
-  if (data instanceof Uint8Array) return data;
-  if (data instanceof ArrayBuffer) return new Uint8Array(data);
-  if (data && Array.isArray((data as { data?: number[] }).data)) {
-    return Uint8Array.from((data as { data: number[] }).data);
-  }
-  return new Uint8Array(data as ArrayBuffer);
-}
 
 export function PdfViewer({ onBack }: { onBack: () => void }) {
   const [filePath, setFilePath] = useState<string | null>(null);
@@ -23,9 +28,15 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
   const [scale, setScale] = useState(1.15);
   const [fit, setFit] = useState<FitMode>('width');
   const [rotation, setRotation] = useState(0);
+  const [viewMode, setViewMode] = useState<ViewMode>('continuous');
   const [sidebar, setSidebar] = useState<Sidebar>('thumbs');
   const [outline, setOutline] = useState<OutlineNode[]>([]);
   const [comments, setComments] = useState<CommentItem[]>([]);
+  const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
+  const [layers, setLayers] = useState<LayerItem[]>([]);
+  const [signatures, setSignatures] = useState<SignatureItem[]>([]);
+  const [optionalContent, setOptionalContent] = useState<unknown>(null);
+  const [layerTick, setLayerTick] = useState(0);
   const [query, setQuery] = useState('');
   const [findOpen, setFindOpen] = useState(false);
   const [matches, setMatches] = useState<number[]>([]);
@@ -33,73 +44,148 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
   const [password, setPassword] = useState('');
   const [needPassword, setNeedPassword] = useState(false);
   const [status, setStatus] = useState('Open a PDF to start reading.');
-  const [highlights, setHighlights] = useState<HighlightMark[]>([]);
+  const [markups, setMarkups] = useState<Markup[]>([]);
+  const [tool, setTool] = useState<CommentTool>('select');
   const [thumbs, setThumbs] = useState<Record<number, string>>({});
+  const [recent, setRecent] = useState<string[]>([]);
+  const [properties, setProperties] = useState<Record<string, string> | null>(null);
+  const [placeKind, setPlaceKind] = useState<'note' | 'textbox' | null>(null);
+  const [placePage, setPlacePage] = useState(1);
+  const [placeX, setPlaceX] = useState(0);
+  const [placeY, setPlaceY] = useState(0);
+  const [placeText, setPlaceText] = useState('');
+  const [formValues, setFormValues] = useState<Record<string, string | boolean>>({});
+  const [stageSize, setStageSize] = useState({ width: 800, height: 700 });
+  const [printOpen, setPrintOpen] = useState(false);
+  const [printPages, setPrintPages] = useState<'all' | 'current' | 'range'>('all');
+  const [printRange, setPrintRange] = useState('1');
+  const [printLandscape, setPrintLandscape] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
   const pageRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const pendingPath = useRef<string | null>(null);
 
   const title = filePath ? basename(filePath) : 'PDF viewer';
 
-  const openPath = useCallback(async (path: string, pwd?: string) => {
-    setStatus('Opening…');
-    setNeedPassword(false);
-    try {
-      const raw = await window.pdfEditor.readFile(path);
-      const loading = pdfjsLib.getDocument({
-        data: asBytes(raw),
-        password: pwd,
-        cMapUrl: viewerAssetUrl('cmaps'),
-        cMapPacked: true,
-        standardFontDataUrl: viewerAssetUrl('standard_fonts'),
-      });
-      const doc = await loading.promise;
-      setPdf(doc);
-      setFilePath(path);
-      setPageCount(doc.numPages);
-      setPage(1);
-      setHighlights([]);
-      setThumbs({});
-      const tree = ((await doc.getOutline()) || []) as OutlineNode[];
-      setOutline(tree);
-      const found: CommentItem[] = [];
-      for (let i = 1; i <= doc.numPages; i++) {
-        const p = await doc.getPage(i);
-        const annots = await p.getAnnotations();
-        for (const a of annots as Array<{
-          subtype?: string;
-          contents?: string;
-          contentsObj?: { str?: string };
-        }>) {
-          if (!a.subtype || a.subtype === 'Link') continue;
-          found.push({
-            page: i,
-            subtype: a.subtype,
-            contents: a.contents || a.contentsObj?.str || '',
-          });
-        }
-      }
-      setComments(found);
-      setStatus(`${basename(path)} · ${doc.numPages} page(s)`);
-    } catch (err) {
-      const message = String(err);
-      if (/password/i.test(message) || (err as { name?: string }).name === 'PasswordException') {
-        pendingPath.current = path;
-        setPdf(null);
-        setFilePath(path);
-        setPageCount(0);
-        setNeedPassword(true);
-        setStatus('This PDF is password-protected.');
-        return;
-      }
-      setStatus(message);
-    }
+  const refreshRecent = useCallback(async () => {
+    setRecent(await window.pdfEditor.listRecent());
   }, []);
+
+  useEffect(() => {
+    void refreshRecent();
+  }, [refreshRecent]);
+
+  const openPath = useCallback(
+    async (path: string, pwd?: string) => {
+      setStatus('Opening…');
+      setNeedPassword(false);
+      try {
+        const raw = await window.pdfEditor.readFile(path);
+        const loading = pdfjsLib.getDocument({
+          data: asBytes(raw),
+          password: pwd,
+          cMapUrl: viewerAssetUrl('cmaps'),
+          cMapPacked: true,
+          standardFontDataUrl: viewerAssetUrl('standard_fonts'),
+        });
+        const doc = await loading.promise;
+        setPdf(doc);
+        setFilePath(path);
+        setPageCount(doc.numPages);
+        setPage(1);
+        setMarkups([]);
+        setFormValues({});
+        setThumbs({});
+        setRecent(await window.pdfEditor.addRecent(path));
+        const tree = ((await doc.getOutline()) || []) as OutlineNode[];
+        setOutline(tree);
+        const found: CommentItem[] = [];
+        for (let i = 1; i <= doc.numPages; i++) {
+          const p = await doc.getPage(i);
+          const annots = await p.getAnnotations();
+          for (const a of annots as Array<{
+            subtype?: string;
+            contents?: string;
+            contentsObj?: { str?: string };
+            fieldType?: string;
+            fieldName?: string;
+          }>) {
+            if (!a.subtype || a.subtype === 'Link' || a.subtype === 'Widget') continue;
+            found.push({
+              page: i,
+              subtype: a.subtype,
+              contents: a.contents || a.contentsObj?.str || '',
+            });
+          }
+        }
+        setComments(found);
+        try {
+          const fromPdfjs = normalizeAttachments(await doc.getAttachments());
+          if (fromPdfjs.length) setAttachments(fromPdfjs);
+          else setAttachments(await window.pdfEditor.listAttachments(path));
+        } catch {
+          try {
+            setAttachments(await window.pdfEditor.listAttachments(path));
+          } catch {
+            setAttachments([]);
+          }
+        }
+        try {
+          const fromAnnots: SignatureItem[] = [];
+          for (let i = 1; i <= doc.numPages; i++) {
+            const annots = await (await doc.getPage(i)).getAnnotations();
+            for (const a of annots as Array<{ fieldType?: string; fieldName?: string }>) {
+              if (a.fieldType === 'Sig') fromAnnots.push({ name: a.fieldName || 'Signature', page: i });
+            }
+          }
+          if (fromAnnots.length) setSignatures(fromAnnots);
+          else setSignatures(await window.pdfEditor.listSignatures(path));
+        } catch {
+          try {
+            setSignatures(await window.pdfEditor.listSignatures(path));
+          } catch {
+            setSignatures([]);
+          }
+        }
+        try {
+          const config = await doc.getOptionalContentConfig();
+          const groups = config.getGroups() || {};
+          const nextLayers: LayerItem[] = Object.keys(groups).map((id) => ({
+            id,
+            name: groups[id]?.name || id,
+            visible: !!config.isVisible(id),
+          }));
+          setOptionalContent(config);
+          setLayers(nextLayers);
+        } catch {
+          setOptionalContent(null);
+          setLayers([]);
+        }
+        setStatus(`${basename(path)} · ${doc.numPages} page(s)`);
+      } catch (err) {
+        const message = String(err);
+        if (/password/i.test(message) || (err as { name?: string }).name === 'PasswordException') {
+          pendingPath.current = path;
+          setPdf(null);
+          setFilePath(path);
+          setPageCount(0);
+          setNeedPassword(true);
+          setStatus('This PDF is password-protected.');
+          return;
+        }
+        setStatus(message);
+      }
+    },
+    []
+  );
 
   async function pickAndOpen() {
     const paths = await window.pdfEditor.openFiles({ multi: false });
     if (paths[0]) await openPath(paths[0]);
   }
+
+  const jumpTo = useCallback((n: number) => {
+    setPage(n);
+  }, []);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -111,26 +197,44 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
         setFindOpen(true);
       } else if (e.ctrlKey && e.key.toLowerCase() === 'p') {
         e.preventDefault();
-        void window.pdfEditor.print();
+        setPrintOpen(true);
+      } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void saveAs();
+      } else if (e.ctrlKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void saveCopy();
       } else if (e.key === 'F11') {
         e.preventDefault();
         void window.pdfEditor.setFullScreen();
       } else if (e.key === 'Escape') {
         void window.pdfEditor.setFullScreen(false);
+        setPrintOpen(false);
+        setProperties(null);
       } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
-        setPage((n) => Math.min(pageCount || 1, n + 1));
+        setPage((n) => Math.min(pageCount || 1, n + (viewMode === 'two' ? 2 : 1)));
       } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
-        setPage((n) => Math.max(1, n - 1));
+        setPage((n) => Math.max(1, n - (viewMode === 'two' ? 2 : 1)));
       }
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [pageCount]);
+  }, [pageCount, viewMode, filePath, markups]);
 
   useEffect(() => {
     const el = pageRefs.current[page];
     el?.scrollIntoView({ block: 'start' });
-  }, [page, pdf, scale, rotation, fit]);
+  }, [page, pdf, scale, rotation, fit, viewMode]);
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const sync = () => setStageSize({ width: el.clientWidth, height: el.clientHeight });
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [pdf, sidebar]);
 
   useEffect(() => {
     if (!pdf) return;
@@ -179,60 +283,131 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
     setScale((s) => Math.min(4, Math.max(0.4, Math.round((s + delta) * 100) / 100)));
   }
 
-  async function saveHighlights() {
-    if (!filePath || !highlights.length) {
-      setStatus('Select text and add a highlight first.');
+  function applySelection(kind: 'highlight' | 'underline' | 'strike') {
+    const added = selectionMarkups(kind);
+    if (!added.length) {
+      setStatus('Select text on a page, then apply the comment tool.');
       return;
     }
-    const out = await window.pdfEditor.saveFile(defaultSaveName(filePath, 'highlighted'), undefined, filePath);
-    if (!out) return;
-    const result = await window.pdfEditor.addHighlights(filePath, out, highlights);
-    setStatus(`Saved ${result.count} highlight(s) to ${result.outPath}`);
-    window.pdfEditor.showItem(result.outPath);
+    setMarkups((prev) => [...prev, ...added]);
+    setStatus(`Added ${added.length} ${kind} mark(s). Save a copy to keep them.`);
   }
 
   function highlightSelection() {
-    const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
-      setStatus('Select text on a page, then click Highlight.');
+    applySelection('highlight');
+  }
+
+  async function saveHighlights() {
+    await saveEdited('highlighted');
+  }
+
+  async function saveCopy() {
+    if (!filePath) {
+      setStatus('Open a PDF first.');
       return;
     }
-    const range = sel.getRangeAt(0);
-    const rects = Array.from(range.getClientRects());
-    const added: HighlightMark[] = [];
-    for (const rect of rects) {
-      const pageEl = (range.startContainer.parentElement || range.startContainer).parentElement?.closest(
-        '.pdf-page'
-      ) as HTMLElement | null;
-      const host =
-        pageEl ||
-        (document.elementFromPoint(rect.left + 1, rect.top + 1)?.closest('.pdf-page') as HTMLElement | null);
-      if (!host) continue;
-      const pageNo = Number(host.dataset.page || '0');
-      const box = host.getBoundingClientRect();
-      const canvas = host.querySelector('canvas');
-      if (!canvas || !pageNo) continue;
-      const scaleX = canvas.width / box.width;
-      const scaleY = canvas.height / box.height;
-      const pdfWidth = Number(host.dataset.pdfWidth) || 0;
-      const pdfHeight = Number(host.dataset.pdfHeight) || 0;
-      added.push({
-        page: pageNo,
-        x: ((rect.left - box.left) / box.width) * pdfWidth,
-        y: ((box.bottom - rect.bottom) / box.height) * pdfHeight,
-        width: (rect.width / box.width) * pdfWidth,
-        height: (rect.height / box.height) * pdfHeight,
-      });
-    }
-    if (!added.length) {
-      setStatus('Could not map the selection onto the page.');
+    const out = await window.pdfEditor.saveFile(defaultSaveName(filePath, 'copy'), undefined, filePath);
+    if (!out) return;
+    const result = await window.pdfEditor.copyPdf(filePath, out);
+    setStatus(`Saved a copy to ${result.outPath}`);
+    window.pdfEditor.showItem(result.outPath);
+  }
+
+  async function saveAs() {
+    await saveEdited('edited');
+  }
+
+  async function saveEdited(feature: string) {
+    if (!filePath) {
+      setStatus('Open a PDF first.');
       return;
     }
-    setHighlights((prev) => [...prev, ...added]);
-    setStatus(`Added ${added.length} highlight mark(s). Save a copy to keep them.`);
+    const merged: Record<string, string | boolean> = {};
+    for (const item of collectFormValues()) merged[item.name] = item.value;
+    Object.assign(merged, formValues);
+    const savedForms = Object.entries(merged).map(([name, value]) => ({ name, value }));
+    if (!markups.length && !savedForms.length) {
+      const out = await window.pdfEditor.saveFile(defaultSaveName(filePath, feature), undefined, filePath);
+      if (!out) return;
+      const result = await window.pdfEditor.copyPdf(filePath, out);
+      setStatus(`Saved ${result.outPath}`);
+      window.pdfEditor.showItem(result.outPath);
+      return;
+    }
+    const out = await window.pdfEditor.saveFile(defaultSaveName(filePath, feature), undefined, filePath);
+    if (!out) return;
+    const result = await window.pdfEditor.saveViewerEdits(filePath, out, markups, savedForms);
+    setStatus(`Saved ${result.markups} markup(s) and ${result.fields} form field(s) to ${result.outPath}`);
+    window.pdfEditor.showItem(result.outPath);
+  }
+
+  async function showProperties() {
+    if (!filePath) return;
+    const info = await window.pdfEditor.documentProperties(filePath);
+    let title = info.title;
+    let author = info.author;
+    let subject = info.subject;
+    let keywords = info.keywords;
+    let creator = info.creator;
+    let producer = info.producer;
+    if (pdf) {
+      try {
+        const meta = await pdf.getMetadata();
+        const bag = (meta?.info || {}) as Record<string, string>;
+        title = title || bag.Title;
+        author = author || bag.Author;
+        subject = subject || bag.Subject;
+        keywords = keywords || bag.Keywords;
+        creator = creator || bag.Creator;
+        producer = producer || bag.Producer;
+      } catch {
+        /* disk metadata is enough */
+      }
+    }
+    setProperties({
+      Name: info.fileName,
+      Pages: String(pdf?.numPages || info.pageCount),
+      Size: `${info.fileSize} bytes`,
+      Title: title || '—',
+      Author: author || '—',
+      Subject: subject || '—',
+      Keywords: keywords || '—',
+      Creator: creator || '—',
+      Producer: producer || '—',
+      Created: info.creationDate || '—',
+      Modified: info.modificationDate || '—',
+      Encrypted: info.encrypted ? 'Yes' : 'No',
+    });
+  }
+
+  async function runPrint() {
+    const ranges =
+      printPages === 'current'
+        ? [{ from: page - 1, to: page - 1 }]
+        : printPages === 'range'
+          ? printRange
+              .split(',')
+              .map((part) => {
+                const [a, b] = part.split('-').map((n) => Number(n.trim()));
+                if (!a) return null;
+                return { from: a - 1, to: (b || a) - 1 };
+              })
+              .filter((r): r is { from: number; to: number } => !!r)
+          : undefined;
+    await window.pdfEditor.print({
+      landscape: printLandscape,
+      printBackground: true,
+      pageRanges: ranges,
+    });
+    setPrintOpen(false);
   }
 
   const pages = useMemo(() => Array.from({ length: pageCount }, (_, i) => i + 1), [pageCount]);
+  const visiblePages = useMemo(() => {
+    if (viewMode === 'single') return [page];
+    if (viewMode === 'two') return page < pageCount ? [page, page + 1] : [page];
+    return pages;
+  }, [viewMode, page, pageCount, pages]);
 
   return (
     <div className="viewer">
@@ -242,6 +417,12 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
         </button>
         <button type="button" className="btn btn-secondary" onClick={() => void pickAndOpen()}>
           Open
+        </button>
+        <button type="button" className="icon-btn" onClick={() => void saveCopy()} disabled={!filePath}>
+          Save a copy
+        </button>
+        <button type="button" className="icon-btn" onClick={() => void saveAs()} disabled={!filePath}>
+          Save As
         </button>
         <button
           type="button"
@@ -264,7 +445,28 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
         >
           Comments
         </button>
-        <button type="button" className="icon-btn" onClick={() => setPage((n) => Math.max(1, n - 1))}>
+        <button
+          type="button"
+          className={`icon-btn${sidebar === 'attachments' ? ' active' : ''}`}
+          onClick={() => setSidebar((s) => (s === 'attachments' ? null : 'attachments'))}
+        >
+          Attachments
+        </button>
+        <button
+          type="button"
+          className={`icon-btn${sidebar === 'layers' ? ' active' : ''}`}
+          onClick={() => setSidebar((s) => (s === 'layers' ? null : 'layers'))}
+        >
+          Layers
+        </button>
+        <button
+          type="button"
+          className={`icon-btn${sidebar === 'signatures' ? ' active' : ''}`}
+          onClick={() => setSidebar((s) => (s === 'signatures' ? null : 'signatures'))}
+        >
+          Signatures
+        </button>
+        <button type="button" className="icon-btn" onClick={() => setPage((n) => Math.max(1, n - (viewMode === 'two' ? 2 : 1)))}>
           Prev
         </button>
         <div className="viewer-pagebox">
@@ -278,7 +480,11 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
           />
           <span>/ {pageCount || 0}</span>
         </div>
-        <button type="button" className="icon-btn" onClick={() => setPage((n) => Math.min(pageCount || 1, n + 1))}>
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={() => setPage((n) => Math.min(pageCount || 1, n + (viewMode === 'two' ? 2 : 1)))}
+        >
           Next
         </button>
         <button type="button" className="icon-btn" onClick={() => zoomBy(-0.1)}>
@@ -288,18 +494,10 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
         <button type="button" className="icon-btn" onClick={() => zoomBy(0.1)}>
           +
         </button>
-        <button
-          type="button"
-          className={`icon-btn${fit === 'width' ? ' active' : ''}`}
-          onClick={() => setFit('width')}
-        >
+        <button type="button" className={`icon-btn${fit === 'width' ? ' active' : ''}`} onClick={() => setFit('width')}>
           Fit width
         </button>
-        <button
-          type="button"
-          className={`icon-btn${fit === 'page' ? ' active' : ''}`}
-          onClick={() => setFit('page')}
-        >
+        <button type="button" className={`icon-btn${fit === 'page' ? ' active' : ''}`} onClick={() => setFit('page')}>
           Fit page
         </button>
         <button
@@ -312,6 +510,23 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
         >
           Actual size
         </button>
+        <button
+          type="button"
+          className={`icon-btn${viewMode === 'continuous' ? ' active' : ''}`}
+          onClick={() => setViewMode('continuous')}
+        >
+          Continuous
+        </button>
+        <button
+          type="button"
+          className={`icon-btn${viewMode === 'single' ? ' active' : ''}`}
+          onClick={() => setViewMode('single')}
+        >
+          Single page
+        </button>
+        <button type="button" className={`icon-btn${viewMode === 'two' ? ' active' : ''}`} onClick={() => setViewMode('two')}>
+          Two page
+        </button>
         <button type="button" className="icon-btn" onClick={() => setRotation((r) => (r + 270) % 360)}>
           Rotate left
         </button>
@@ -321,14 +536,32 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
         <button type="button" className="icon-btn" onClick={() => setFindOpen(true)}>
           Find
         </button>
-        <button type="button" className="icon-btn" onClick={highlightSelection}>
+        <button type="button" className={`icon-btn${tool === 'highlight' ? ' active' : ''}`} onClick={() => { setTool('highlight'); highlightSelection(); }}>
           Highlight
+        </button>
+        <button type="button" className={`icon-btn${tool === 'underline' ? ' active' : ''}`} onClick={() => { setTool('underline'); applySelection('underline'); }}>
+          Underline
+        </button>
+        <button type="button" className={`icon-btn${tool === 'strike' ? ' active' : ''}`} onClick={() => { setTool('strike'); applySelection('strike'); }}>
+          Strikethrough
+        </button>
+        <button type="button" className={`icon-btn${tool === 'note' ? ' active' : ''}`} onClick={() => setTool(tool === 'note' ? 'select' : 'note')}>
+          Sticky note
+        </button>
+        <button type="button" className={`icon-btn${tool === 'ink' ? ' active' : ''}`} onClick={() => setTool(tool === 'ink' ? 'select' : 'ink')}>
+          Draw
+        </button>
+        <button type="button" className={`icon-btn${tool === 'textbox' ? ' active' : ''}`} onClick={() => setTool(tool === 'textbox' ? 'select' : 'textbox')}>
+          Text box
         </button>
         <button type="button" className="icon-btn" onClick={() => void saveHighlights()}>
           Save highlights
         </button>
-        <button type="button" className="icon-btn" onClick={() => void window.pdfEditor.print()}>
+        <button type="button" className="icon-btn" onClick={() => setPrintOpen(true)}>
           Print
+        </button>
+        <button type="button" className="icon-btn" onClick={() => void showProperties()} disabled={!filePath}>
+          Properties
         </button>
         <button type="button" className="icon-btn" onClick={() => void window.pdfEditor.setFullScreen()}>
           Full screen
@@ -352,8 +585,7 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
               className="icon-btn"
               onClick={() => {
                 const typed =
-                  (document.querySelector('[aria-label="Find text"]') as HTMLInputElement | null)?.value ||
-                  query;
+                  (document.querySelector('[aria-label="Find text"]') as HTMLInputElement | null)?.value || query;
                 void runFind(typed);
               }}
             >
@@ -371,60 +603,129 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
             >
               Next match
             </button>
-            <span>
-              {matches.length ? `${matchIndex + 1} / ${matches.length}` : '0 / 0'}
-            </span>
+            <span>{matches.length ? `${matchIndex + 1} / ${matches.length}` : '0 / 0'}</span>
           </div>
+        </div>
+      )}
+      {printOpen && (
+        <div className="viewer-toolbar viewer-print">
+          <strong>Print options</strong>
+          <label>
+            <input type="radio" checked={printPages === 'all'} onChange={() => setPrintPages('all')} /> All pages
+          </label>
+          <label>
+            <input type="radio" checked={printPages === 'current'} onChange={() => setPrintPages('current')} /> Current page
+          </label>
+          <label>
+            <input type="radio" checked={printPages === 'range'} onChange={() => setPrintPages('range')} /> Range
+          </label>
+          <input aria-label="Print range" value={printRange} onChange={(e) => setPrintRange(e.target.value)} />
+          <label>
+            <input type="checkbox" checked={printLandscape} onChange={(e) => setPrintLandscape(e.target.checked)} /> Landscape
+          </label>
+          <button type="button" className="btn btn-primary" onClick={() => void runPrint()}>
+            Print now
+          </button>
+          <button type="button" className="icon-btn" onClick={() => setPrintOpen(false)}>
+            Cancel
+          </button>
+        </div>
+      )}
+      {placeKind && (
+        <div className="viewer-toolbar viewer-place">
+          <strong>{placeKind === 'note' ? 'Sticky note' : 'Text box'}</strong>
+          <input
+            autoFocus
+            aria-label={placeKind === 'note' ? 'Sticky note text' : 'Text box text'}
+            value={placeText}
+            onChange={(e) => setPlaceText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                (e.currentTarget.nextElementSibling as HTMLButtonElement | null)?.click();
+              }
+            }}
+            placeholder="Type the comment"
+          />
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              if (!placeText.trim()) return;
+              setMarkups((prev) => [
+                ...prev,
+                {
+                  kind: placeKind,
+                  page: placePage,
+                  x: placeX,
+                  y: placeY,
+                  width: placeKind === 'textbox' ? 160 : 16,
+                  height: placeKind === 'textbox' ? 36 : 16,
+                  text: placeText.trim(),
+                },
+              ]);
+              setStatus(`Added a ${placeKind === 'note' ? 'sticky note' : 'text box'}. Save a copy to keep it.`);
+              setPlaceKind(null);
+              setPlaceText('');
+              setTool('select');
+            }}
+          >
+            Add
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => {
+              setPlaceKind(null);
+              setPlaceText('');
+            }}
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+      {properties && (
+        <div className="viewer-toolbar viewer-props">
+          <strong>Document properties</strong>
+          {Object.entries(properties).map(([k, v]) => (
+            <span key={k}>
+              {k}: {v}
+            </span>
+          ))}
+          <button type="button" className="icon-btn" onClick={() => setProperties(null)}>
+            Close
+          </button>
         </div>
       )}
       <div className="viewer-body">
         {sidebar && pdf && (
-          <aside className="viewer-sidebar">
-            {sidebar === 'thumbs' &&
-              pages.map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  className={`thumb${n === page ? ' active' : ''}`}
-                  onClick={() => setPage(n)}
-                >
-                  {thumbs[n] ? <img src={thumbs[n]} alt={`Page ${n}`} /> : <div>Page {n}</div>}
-                  <span>{n}</span>
-                </button>
-              ))}
-            {sidebar === 'outline' &&
-              (outline.length ? (
-                <OutlineList
-                  nodes={outline}
-                  onJump={async (dest) => {
-                    if (!pdf) return;
-                    const n = await destToPage(pdf, dest);
-                    if (n) setPage(n);
-                  }}
-                />
-              ) : (
-                <p className="comment-item">No bookmarks in this PDF.</p>
-              ))}
-            {sidebar === 'comments' &&
-              (comments.length ? (
-                comments.map((c, i) => (
-                  <button
-                    key={`${c.page}-${i}`}
-                    type="button"
-                    className="outline-item"
-                    onClick={() => setPage(c.page)}
-                  >
-                    p{c.page} · {c.subtype}
-                    {c.contents ? ` — ${c.contents}` : ''}
-                  </button>
-                ))
-              ) : (
-                <p className="comment-item">No comments or markup annotations.</p>
-              ))}
-          </aside>
+          <ViewerSidebar
+            sidebar={sidebar}
+            pdf={pdf}
+            pages={pages}
+            page={page}
+            thumbs={thumbs}
+            outline={outline}
+            comments={comments}
+            markups={markups}
+            attachments={attachments}
+            layers={layers}
+            signatures={signatures}
+            filePath={filePath}
+            onPage={setPage}
+            onStatus={setStatus}
+            onToggleLayer={(id) => {
+              const layer = layers.find((item) => item.id === id);
+              if (!layer) return;
+              const config = optionalContent as { setVisibility?: (layerId: string, visible: boolean) => void } | null;
+              const next = !layer.visible;
+              config?.setVisibility?.(id, next);
+              setLayers((prev) => prev.map((item) => (item.id === id ? { ...item, visible: next } : item)));
+              setLayerTick((n) => n + 1);
+            }}
+          />
         )}
         <div
-          className="viewer-stage"
+          className={`viewer-stage${viewMode === 'two' ? ' two-page' : ''}`}
           ref={stageRef}
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
@@ -457,23 +758,72 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
               <button type="button" className="btn btn-primary" onClick={() => void pickAndOpen()}>
                 Open PDF
               </button>
+              {recent.length > 0 && (
+                <div className="viewer-recent">
+                  <strong>Recent files</strong>
+                  {recent.map((item) => (
+                    <button key={item} type="button" className="outline-item" onClick={() => void openPath(item)}>
+                      {basename(item)}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={async () => setRecent(await window.pdfEditor.clearRecent())}
+                  >
+                    Clear recent
+                  </button>
+                </div>
+              )}
             </div>
           )}
           {pdf &&
-            pages.map((n) => (
+            visiblePages.map((n) => (
               <PdfPage
-                key={`${n}-${rotation}-${fit}-${fit === 'custom' ? scale : 'fit'}`}
+                key={`${n}-${rotation}-${fit}-${viewMode}-${fit === 'custom' ? scale : 'fit'}-${layerTick}`}
                 pdf={pdf}
                 pageNumber={n}
                 scale={scale}
                 fit={fit}
                 rotation={rotation}
-                stageWidth={stageRef.current?.clientWidth || 800}
-                stageHeight={stageRef.current?.clientHeight || 700}
+                stageWidth={stageSize.width}
+                stageHeight={stageSize.height}
+                viewMode={viewMode}
                 query={query}
-                highlights={highlights.filter((h) => h.page === n)}
+                markups={markups.filter((h) => h.page === n)}
+                tool={tool}
+                optionalContent={optionalContent}
+                layerTick={layerTick}
+                formValues={formValues}
+                onFormChange={(name, value) => setFormValues((prev) => ({ ...prev, [name]: value }))}
                 onScale={(next) => {
                   if (fit !== 'custom') setScale(next);
+                }}
+                onJump={jumpTo}
+                onPlace={(pageNo, x, y) => {
+                  if (tool !== 'note' && tool !== 'textbox') return;
+                  setPlaceKind(tool);
+                  setPlacePage(pageNo);
+                  setPlaceX(x);
+                  setPlaceY(y);
+                  setPlaceText('');
+                }}
+                onInk={(pageNo, points) => {
+                  const xs = points.map((p) => p.x);
+                  const ys = points.map((p) => p.y);
+                  setMarkups((prev) => [
+                    ...prev,
+                    {
+                      kind: 'ink',
+                      page: pageNo,
+                      x: Math.min(...xs),
+                      y: Math.min(...ys),
+                      width: Math.max(...xs) - Math.min(...xs) || 1,
+                      height: Math.max(...ys) - Math.min(...ys) || 1,
+                      points,
+                    },
+                  ]);
+                  setStatus('Added a drawing. Save a copy to keep it.');
                 }}
                 hostRef={(el) => {
                   pageRefs.current[n] = el;
