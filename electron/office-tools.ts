@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { PDFDocument, StandardFonts, rgb } from '@cantoo/pdf-lib';
+import { loadEsm, loadPdfJs } from './pdfjs-load';
 const fontkit = require('@pdf-lib/fontkit');
 
 export type OfficeFormat = 'docx' | 'xlsx' | 'pptx';
@@ -9,13 +10,6 @@ function ensureExt(outPath: string, ext: string) {
   if (!outPath.toLowerCase().endsWith(ext)) {
     throw new Error(`Output path must end with ${ext}`);
   }
-}
-
-async function loadPdfJs(): Promise<typeof import('pdfjs-dist/legacy/build/pdf.mjs')> {
-  const importer = new Function('specifier', 'return import(specifier)') as (
-    specifier: string
-  ) => Promise<typeof import('pdfjs-dist/legacy/build/pdf.mjs')>;
-  return importer('pdfjs-dist/legacy/build/pdf.mjs');
 }
 
 async function embedFont(doc: PDFDocument) {
@@ -33,8 +27,10 @@ async function embedFont(doc: PDFDocument) {
 export async function pdfToDocx(filePath: string, outPath: string): Promise<{ outPath: string; words?: number; pages?: number }> {
   ensureExt(outPath, '.docx');
   // CJS-friendly load (package ships ESM types)
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const mod = require('pdf-to-docx-browser');
+  const mod = await loadEsm<{
+    pdfToDocx?: (input: Buffer, opts: { mode: string; images: boolean }) => Promise<{ docx: Uint8Array; report?: { words?: number; pages?: number } }>;
+    default?: { pdfToDocx?: (input: Buffer, opts: { mode: string; images: boolean }) => Promise<{ docx: Uint8Array; report?: { words?: number; pages?: number } }> };
+  }>('pdf-to-docx-browser');
   const convert = mod.pdfToDocx || mod.default?.pdfToDocx;
   if (!convert) throw new Error('pdf-to-docx-browser API not found');
   const input = fs.readFileSync(filePath);

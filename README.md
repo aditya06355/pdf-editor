@@ -6,6 +6,7 @@ Offline Windows desktop PDF editor with iLovePDF-style tools. Built with **Elect
 
 | Category | Tool | Status |
 |----------|------|--------|
+| Viewer | Open/view PDFs, thumbnails, zoom, fit width/page, rotate view, page navigation, search, bookmarks, print, text select/copy, fullscreen, comments, highlights | Ready |
 | Organize | Merge, Split, Compress, Rotate, Organize pages, Remove bookmarks, Remove attachments | Ready |
 | Convert | PDF → JPG/PNG, JPG/PNG → PDF | Ready |
 | Convert | PDF ↔ Word/Excel/PPT | Ready (best-effort offline; see limits) |
@@ -58,17 +59,22 @@ Then run `release\win-unpacked\PDF Editor.exe`.
 
 ```powershell
 npm run smoke
+npm run matrix
+npm run viewer-test
 ```
 
-Creates sample PDFs under `smoke-output\` and exercises merge, split, rotate, watermark, page numbers, protect/unlock, images↔PDF, bookmarks, attachments, and page previews. Default save names use the original filename plus the feature, such as `invoice-merged.pdf`.
+`npm run smoke` creates sample PDFs under `smoke-output\` and exercises merge, split, rotate, watermark, page numbers, protect/unlock, images↔PDF, bookmarks, attachments, page previews, and highlights. `npm run matrix` repeats the tools against varied fixtures. `npm run viewer-test` opens the built app and checks the reader controls. Default save names use the original filename plus the feature, such as `invoice-merged.pdf`.
 
 ## Project layout
 
 ```text
-electron/     Electron main + PDF tool implementations
-src/          React hub UI
-scripts/      Smoke test
-release/      electron-builder output (after npm run dist)
+electron/           Main process, IPC, PDF and Office tools
+src/                React hub
+src/viewer/         Adobe-style offline PDF viewer
+src/tool-panels/    One panel per editing tool
+src/lib/            Shared filename helpers
+scripts/            Smoke, matrix, and viewer tests
+release/            electron-builder output (after npm run dist)
 ```
 
 ## Privacy

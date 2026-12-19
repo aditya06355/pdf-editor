@@ -13,6 +13,9 @@ const api = {
   ) => ipcRenderer.invoke('dialog:saveFile', defaultName, filters, sourcePath),
   saveDirectory: () => ipcRenderer.invoke('dialog:saveDirectory'),
   showItem: (filePath: string) => ipcRenderer.invoke('shell:showItem', filePath),
+  readFile: (filePath: string) => ipcRenderer.invoke('fs:readFile', filePath) as Promise<Uint8Array>,
+  print: () => ipcRenderer.invoke('window:print') as Promise<boolean>,
+  setFullScreen: (on?: boolean) => ipcRenderer.invoke('window:fullscreen', on) as Promise<boolean>,
   getInfo: (filePath: string) => ipcRenderer.invoke('pdf:getInfo', filePath),
   merge: (paths: string[], outPath: string) => ipcRenderer.invoke('pdf:merge', paths, outPath),
   split: (filePath: string, mode: SplitMode, outDir: string, ranges?: string, splits?: string[]) =>
@@ -63,6 +66,18 @@ const api = {
     ipcRenderer.invoke('pdf:removeAttachments', filePath, outPath),
   pagePreviews: (filePath: string, scale?: number) =>
     ipcRenderer.invoke('pdf:pagePreviews', filePath, scale),
+  addHighlights: (
+    filePath: string,
+    outPath: string,
+    highlights: Array<{
+      page: number;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      color?: { r: number; g: number; b: number };
+    }>
+  ) => ipcRenderer.invoke('pdf:addHighlights', filePath, outPath, highlights),
 };
 
 contextBridge.exposeInMainWorld('pdfEditor', api);

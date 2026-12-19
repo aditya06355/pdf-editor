@@ -220,6 +220,13 @@ async function main() {
   await tools.pdfToImages(stamped, proofDir, 'png', 1.25);
   console.log('proof images:', fs.readdirSync(proofDir).length);
 
+  const highlighted = path.join(outDir, 'highlighted.pdf');
+  const hi = await tools.addHighlights(merged, highlighted, [
+    { page: 1, x: 72, y: 640, width: 180, height: 18 },
+  ]);
+  if (hi.count !== 1) throw new Error('highlight save failed');
+  console.log('highlight: ok');
+
   const info = await tools.getPdfInfo(merged);
   console.log('info:', info);
 

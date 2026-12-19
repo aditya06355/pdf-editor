@@ -11,8 +11,8 @@
   --line: rgba(26, 46, 38, 0.12);
   --shadow: 0 18px 40px rgba(26, 46, 38, 0.08);
   --radius: 14px;
-  --font-display: 'Fraunces', Georgia, serif;
-  --font-body: 'DM Sans', system-ui, sans-serif;
+  --font-display: Georgia, 'Palatino Linotype', serif;
+  --font-body: 'Segoe UI', system-ui, sans-serif;
 }
 
 * {
@@ -100,6 +100,11 @@ textarea {
   max-width: 1200px;
   width: 100%;
   margin: 0 auto;
+}
+
+.main-viewer {
+  max-width: none;
+  padding: 0.75rem 0.9rem 0.9rem;
 }
 
 .hero {

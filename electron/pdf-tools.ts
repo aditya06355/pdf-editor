@@ -3,6 +3,7 @@ import * as path from 'path';
 import { pathToFileURL } from 'url';
 import { PDFDocument, degrees, rgb, StandardFonts, PDFName } from '@cantoo/pdf-lib';
 import * as os from 'os';
+import { loadPdfJs } from './pdfjs-load';
 
 export type SplitMode = 'each' | 'ranges' | 'splits';
 
@@ -135,14 +136,6 @@ async function embedImage(doc: PDFDocument, imagePath: string) {
 
 function ensureDir(dir: string) {
   fs.mkdirSync(dir, { recursive: true });
-}
-
-/** Electron's CommonJS main process cannot require() pdf.js ESM; keep a real import(). */
-async function loadPdfJs(): Promise<typeof import('pdfjs-dist/legacy/build/pdf.mjs')> {
-  const importer = new Function('specifier', 'return import(specifier)') as (
-    specifier: string
-  ) => Promise<typeof import('pdfjs-dist/legacy/build/pdf.mjs')>;
-  return importer('pdfjs-dist/legacy/build/pdf.mjs');
 }
 
 /** Embed a Windows TTF so stamped text rasterizes in pdf.js (Type1 Helvetica is flaky). */
@@ -951,4 +944,40 @@ export async function renderPagePreviews(
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+}
+
+export interface HighlightMark {
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color?: { r: number; g: number; b: number };
+}
+
+export async function addHighlights(
+  filePath: string,
+  outPath: string,
+  highlights: HighlightMark[]
+): Promise<{ outPath: string; count: number }> {
+  const doc = await loadPdf(filePath);
+  let count = 0;
+  for (const mark of highlights) {
+    const index = mark.page - 1;
+    if (index < 0 || index >= doc.getPageCount()) continue;
+    const page = doc.getPage(index);
+    const color = mark.color ?? { r: 1, g: 0.92, b: 0.23 };
+    page.drawRectangle({
+      x: mark.x,
+      y: mark.y,
+      width: Math.max(1, mark.width),
+      height: Math.max(1, mark.height),
+      color: rgb(color.r, color.g, color.b),
+      opacity: 0.38,
+      borderWidth: 0,
+    });
+    count++;
+  }
+  fs.writeFileSync(outPath, await doc.save());
+  return { outPath, count };
 }

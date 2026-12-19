@@ -8,12 +8,13 @@
   "private": true,
   "scripts": {
     "dev": "vite",
-    "build": "tsc -p tsconfig.node.json && vite build && tsc -p tsconfig.electron.json",
+    "build": "node scripts/copy-pdfjs-assets.js && tsc -p tsconfig.node.json && vite build && tsc -p tsconfig.electron.json",
     "start": "npm run build && electron .",
     "preview": "vite preview",
     "electron:dev": "tsc -p tsconfig.electron.json && concurrently -k \"vite\" \"wait-on http://localhost:5173 && cross-env ELECTRON_DEV=1 electron .\"",
     "smoke": "tsc -p tsconfig.electron.json && node scripts/smoke-test.js",
     "matrix": "tsc -p tsconfig.electron.json && node scripts/matrix-test.js",
+    "viewer-test": "npm run build && electron scripts/viewer-test.js",
     "dist": "npm run build && electron-builder --win",
     "dist:dir": "npm run build && electron-builder --win --dir"
   },
@@ -23,10 +24,30 @@
     "directories": {
       "output": "release"
     },
+    "compression": "maximum",
+    "electronLanguages": [
+      "en-US"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "**/*.node"
+    ],
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
-      "package.json"
+      "package.json",
+      "!**/*.{map,md,markdown}",
+      "!**/*.d.ts",
+      "!**/*.d.mts",
+      "!**/*.d.cts",
+      "!node_modules/react/**/*",
+      "!node_modules/react-dom/**/*",
+      "!node_modules/scheduler/**/*",
+      "!node_modules/pdfjs-dist/build/**/*",
+      "!node_modules/pdfjs-dist/web/**/*",
+      "!node_modules/pdfjs-dist/types/**/*",
+      "!node_modules/pdfjs-dist/webpack.mjs",
+      "!node_modules/**/{test,tests,__tests__,docs,example,examples,coverage}/**/*"
     ],
     "win": {
       "target": [
