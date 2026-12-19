@@ -15,8 +15,7 @@ export default function App() {
 
   if (viewer) {
     return (
-      <div className="app">
-        <Topbar onOpenViewer={() => setViewer(true)} />
+      <div className="app app-viewer">
         <main className="main main-viewer">
           <PdfViewer onBack={() => setViewer(false)} />
         </main>

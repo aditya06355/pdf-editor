@@ -61,8 +61,22 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
   const [printRange, setPrintRange] = useState('1');
   const [printLandscape, setPrintLandscape] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
+  const findPanelRef = useRef<HTMLDivElement>(null);
+  const printPanelRef = useRef<HTMLDivElement>(null);
+  const placePanelRef = useRef<HTMLDivElement>(null);
+  const propsPanelRef = useRef<HTMLDivElement>(null);
   const pageRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const hostRefs = useRef<Record<number, (el: HTMLDivElement | null) => void>>({});
   const pendingPath = useRef<string | null>(null);
+
+  const hostRefFor = useCallback((n: number) => {
+    if (!hostRefs.current[n]) {
+      hostRefs.current[n] = (el) => {
+        pageRefs.current[n] = el;
+      };
+    }
+    return hostRefs.current[n];
+  }, []);
 
   const title = filePath ? basename(filePath) : 'PDF viewer';
 
@@ -187,6 +201,14 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
     setPage(n);
   }, []);
 
+  const handleScale = useCallback((next: number) => {
+    setScale((current) => (Math.abs(current - next) > 0.005 ? next : current));
+  }, []);
+
+  const handleFormChange = useCallback((name: string, value: string | boolean) => {
+    setFormValues((prev) => (prev[name] === value ? prev : { ...prev, [name]: value }));
+  }, []);
+
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.ctrlKey && e.key.toLowerCase() === 'o') {
@@ -227,9 +249,31 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
   }, [page, pdf, scale, rotation, fit, viewMode]);
 
   useEffect(() => {
+    if (findOpen) findPanelRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [findOpen]);
+
+  useEffect(() => {
+    if (printOpen) printPanelRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [printOpen]);
+
+  useEffect(() => {
+    if (placeKind) placePanelRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [placeKind]);
+
+  useEffect(() => {
+    if (properties) propsPanelRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [properties]);
+
+  useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
-    const sync = () => setStageSize({ width: el.clientWidth, height: el.clientHeight });
+    const sync = () => {
+      const width = el.clientWidth;
+      const height = el.clientHeight;
+      setStageSize((prev) =>
+        Math.abs(prev.width - width) < 2 && Math.abs(prev.height - height) < 2 ? prev : { width, height }
+      );
+    };
     sync();
     const observer = new ResizeObserver(sync);
     observer.observe(el);
@@ -411,7 +455,8 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
 
   return (
     <div className="viewer">
-      <div className="viewer-toolbar">
+      <div className="viewer-body">
+        <aside className="viewer-rail viewer-toolbar">
         <button type="button" className="back-btn" onClick={onBack}>
           ← All tools
         </button>
@@ -486,13 +531,6 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
           onClick={() => setPage((n) => Math.min(pageCount || 1, n + (viewMode === 'two' ? 2 : 1)))}
         >
           Next
-        </button>
-        <button type="button" className="icon-btn" onClick={() => zoomBy(-0.1)}>
-          −
-        </button>
-        <span>{Math.round(scale * 100)}%</span>
-        <button type="button" className="icon-btn" onClick={() => zoomBy(0.1)}>
-          +
         </button>
         <button type="button" className={`icon-btn${fit === 'width' ? ' active' : ''}`} onClick={() => setFit('width')}>
           Fit width
@@ -573,10 +611,8 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
         <button type="button" className="icon-btn" onClick={() => void window.pdfEditor.setFullScreen()}>
           Full screen
         </button>
-      </div>
       {findOpen && (
-        <div className="viewer-toolbar">
-          <div className="viewer-find">
+        <div className="viewer-find" ref={findPanelRef}>
             <input
               autoFocus
               aria-label="Find text"
@@ -611,11 +647,10 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
               Next match
             </button>
             <span>{matches.length ? `${matchIndex + 1} / ${matches.length}` : '0 / 0'}</span>
-          </div>
         </div>
       )}
       {printOpen && (
-        <div className="viewer-toolbar viewer-print">
+        <div className="viewer-print" ref={printPanelRef}>
           <strong>Print options</strong>
           <label>
             <input type="radio" checked={printPages === 'all'} onChange={() => setPrintPages('all')} /> All pages
@@ -639,7 +674,7 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
         </div>
       )}
       {placeKind && (
-        <div className="viewer-toolbar viewer-place">
+        <div className="viewer-place" ref={placePanelRef}>
           <strong>{placeKind === 'note' ? 'Sticky note' : 'Text box'}</strong>
           <input
             autoFocus
@@ -691,7 +726,7 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
         </div>
       )}
       {properties && (
-        <div className="viewer-toolbar viewer-props">
+        <div className="viewer-props" ref={propsPanelRef}>
           <strong>Document properties</strong>
           {Object.entries(properties).map(([k, v]) => (
             <span key={k}>
@@ -703,7 +738,7 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
           </button>
         </div>
       )}
-      <div className="viewer-body">
+        </aside>
         {sidebar && pdf && (
           <ViewerSidebar
             sidebar={sidebar}
@@ -802,10 +837,8 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
                 optionalContent={optionalContent}
                 layerTick={layerTick}
                 formValues={formValues}
-                onFormChange={(name, value) => setFormValues((prev) => ({ ...prev, [name]: value }))}
-                onScale={(next) => {
-                  if (fit !== 'custom') setScale(next);
-                }}
+                onFormChange={handleFormChange}
+                onScale={handleScale}
                 onJump={jumpTo}
                 onPlace={(pageNo, x, y) => {
                   if (tool !== 'note' && tool !== 'textbox') return;
@@ -832,12 +865,19 @@ export function PdfViewer({ onBack }: { onBack: () => void }) {
                   ]);
                   setStatus('Added a drawing. Save a copy to keep it.');
                 }}
-                hostRef={(el) => {
-                  pageRefs.current[n] = el;
-                }}
+                hostRef={hostRefFor(n)}
               />
             ))}
         </div>
+        <aside className="viewer-zoom">
+          <button type="button" className="icon-btn" aria-label="Zoom in" onClick={() => zoomBy(0.1)}>
+            +
+          </button>
+          <span>{Math.round(scale * 100)}%</span>
+          <button type="button" className="icon-btn" aria-label="Zoom out" onClick={() => zoomBy(-0.1)}>
+            −
+          </button>
+        </aside>
       </div>
       <div className="viewer-status">{status}</div>
     </div>

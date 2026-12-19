@@ -102,9 +102,15 @@ textarea {
   margin: 0 auto;
 }
 
+.app-viewer {
+  height: 100vh;
+  overflow: hidden;
+}
+
 .main-viewer {
   max-width: none;
-  padding: 0.75rem 0.9rem 0.9rem;
+  padding: 0;
+  height: 100%;
 }
 
 .hero {

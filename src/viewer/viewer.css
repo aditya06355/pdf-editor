@@ -1,28 +1,59 @@
 .viewer {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 74px);
+  height: 100vh;
   min-height: 520px;
   background: #eef3f0;
-  border: 1px solid var(--line);
-  border-radius: 16px;
   overflow: hidden;
 }
 
-.viewer-toolbar {
+.viewer-rail {
+  width: 132px;
+  flex: 0 0 132px;
+  min-height: 0;
+  overflow: auto;
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  align-items: center;
-  padding: 0.55rem 0.7rem;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.28rem 0.32rem;
   background: #fff;
-  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
 }
 
-.viewer-toolbar .btn,
-.viewer-toolbar button.icon-btn {
-  padding: 0.4rem 0.7rem;
-  font-size: 0.85rem;
+.viewer-rail .btn,
+.viewer-rail button.icon-btn,
+.viewer-rail .back-btn {
+  width: 100%;
+  flex: 0 0 auto;
+  padding: 0.12rem 0.28rem;
+  font-size: 0.66rem;
+  line-height: 1.15;
+  border-radius: 6px;
+}
+
+.viewer-zoom {
+  width: 48px;
+  flex: 0 0 48px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.55rem 0.25rem;
+  background: #fff;
+  border-left: 1px solid var(--line);
+}
+
+.viewer-zoom .icon-btn {
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  font-size: 1.05rem;
+}
+
+.viewer-zoom span {
+  font-size: 0.68rem;
+  color: var(--ink-muted);
 }
 
 .icon-btn {
@@ -42,29 +73,38 @@
 .viewer-pagebox {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 0.3rem;
-  font-size: 0.85rem;
+  font-size: 0.7rem;
 }
 
 .viewer-pagebox input {
   width: 3.2rem;
-  padding: 0.3rem 0.4rem;
+  padding: 0.12rem 0.28rem;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 6px;
   background: #f7faf8;
+  font-size: 0.66rem;
 }
 
-.viewer-find {
+.viewer-find,
+.viewer-print,
+.viewer-place,
+.viewer-props {
   display: flex;
-  align-items: center;
-  gap: 0.3rem;
+  flex-direction: column;
+  gap: 0.28rem;
+  margin-top: 0.35rem;
 }
 
-.viewer-find input {
-  width: 10rem;
-  padding: 0.35rem 0.5rem;
+.viewer-find input,
+.viewer-print input,
+.viewer-place input {
+  width: 100%;
+  padding: 0.28rem 0.35rem;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 6px;
+  font-size: 0.7rem;
 }
 
 .viewer-body {
@@ -271,8 +311,11 @@
 }
 
 .viewer-props span,
-.viewer-print label {
-  font-size: 0.8rem;
+.viewer-print label,
+.viewer-place strong,
+.viewer-print strong,
+.viewer-props strong {
+  font-size: 0.68rem;
 }
 
 .pdf-page .annotationLayer section,
@@ -287,10 +330,10 @@
 }
 
 .viewer-place input {
-  min-width: 16rem;
-  padding: 0.35rem 0.5rem;
+  width: 100%;
+  padding: 0.28rem 0.35rem;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 6px;
 }
 
 .pdf-page .annotationLayer img {
@@ -300,6 +343,8 @@
 
 @media print {
   .topbar,
+  .viewer-rail,
+  .viewer-zoom,
   .viewer-toolbar,
   .viewer-sidebar,
   .viewer-status {

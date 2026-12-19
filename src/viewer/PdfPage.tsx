@@ -52,11 +52,12 @@ export function PdfPage({
   const inkPoints = useRef<Array<{ x: number; y: number }>>([]);
   const formValuesRef = useRef(formValues);
   formValuesRef.current = formValues;
+  const renderedKey = useRef('');
 
   useEffect(() => {
     hostRef(host.current);
     return () => hostRef(null);
-  }, [hostRef]);
+  }, [hostRef, pageNumber]);
 
   useEffect(() => {
     let cancelled = false;
@@ -71,6 +72,19 @@ export function PdfPage({
         nextScale = Math.max(0.4, Math.min(usableWidth / base.width, (stageHeight - 48) / base.height));
       }
       if (fit === 'actual') nextScale = 1;
+      const renderKey = [
+        pdf.fingerprints?.[0] || '',
+        pageNumber,
+        fit,
+        fit === 'custom' ? scale : nextScale,
+        rotation,
+        stageWidth,
+        stageHeight,
+        viewMode,
+        query,
+        layerTick,
+      ].join('|');
+      if (renderedKey.current === renderKey && canvasRef.current?.width) return;
       if (fit !== 'custom' && Math.abs(nextScale - scale) > 0.01) onScale(nextScale);
       const viewport = page.getViewport({ scale: nextScale, rotation });
       const canvas = canvasRef.current;
@@ -196,6 +210,7 @@ export function PdfPage({
           /* comments still listed in the sidebar */
         }
       }
+      if (!cancelled) renderedKey.current = renderKey;
     })().catch(() => undefined);
     return () => {
       cancelled = true;
@@ -217,8 +232,6 @@ export function PdfPage({
     query,
     optionalContent,
     layerTick,
-    onScale,
-    onJump,
   ]);
 
   function pdfPoint(ev: React.PointerEvent<HTMLDivElement>) {

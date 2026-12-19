@@ -299,10 +299,10 @@ app.whenReady().then(async () => {
   await sleep(250);
   await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Actual size')||{}).click?.()`);
   await sleep(250);
-  const actualZoom = await runJs(win, `document.querySelector('.viewer-toolbar')?.innerText || ''`);
+  const actualZoom = await runJs(win, `document.querySelector('.viewer')?.innerText || ''`);
   if (!/100%/.test(actualZoom)) throw new Error('actual size did not set 100%: ' + actualZoom.slice(0, 120));
 
-  await runJs(win, `([...document.querySelectorAll('.viewer-toolbar button')].find(b=>b.textContent.trim()==='Find')||{}).click?.()`);
+  await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Find')||{}).click?.()`);
   await sleep(250);
   const typed = await runJs(
     win,
@@ -516,7 +516,7 @@ app.whenReady().then(async () => {
   }
 
   ipcState.openPath = locked;
-  await runJs(win, `([...document.querySelectorAll('.viewer-toolbar button')].find(b=>b.textContent.trim()==='Open')||{}).click?.()`);
+  await runJs(win, `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Open')||{}).click?.()`);
   await sleep(800);
   const lockedStatus = await runJs(win, `document.querySelector('.viewer-status')?.textContent || document.body.innerText`);
   console.log('locked status', lockedStatus);
